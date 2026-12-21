@@ -682,7 +682,7 @@ let me = null, cloud;
     $('#acform').hidden = !!me; $('#acme').hidden = !me;
     $('#acin').textContent = me ? 'Account' : 'Sign up / Log in'; $('#acwho').hidden = !me; $('#acwho').textContent = me ? me.name : '';
   }
-  async function profile() { const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; } show(); }
+  async function profile() { const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; if (p.avatar) try { localStorage.setItem('meowdit-avatar', p.avatar); dispatchEvent(new Event('meowdit-avatar')); } catch {} } show(); }
   async function auth(create) {
     if (!ready) return msg('Online accounts are not set up yet.');
     const name = $('#acu').value.trim(), password = $('#acp').value;
@@ -692,7 +692,15 @@ let me = null, cloud;
     if (create) await db('profile', 'PUT', {name, pic: ''});
     await profile(); $('#acp').value = ''; msg(create ? 'Account created.' : 'Logged in.');
   }
+  async function rigData(m) {
+    if (m.recipe) return {recipe: m.recipe};
+    if (m.files) return {files: await Promise.all(m.files.map(async f => ({name: f.name, b: b64(new Uint8Array(await f.arrayBuffer()))})))};
+    return null;
+  }
   cloud = {
+    encode: async m => { const x = await rigData(m); return x && pack(x); },
+    decode: s => { const x = unpack(s); if (x.files) x.files = x.files.map(f => new File([unb64(f.b)], f.name)); return x; },
+    putAvatar: look => db('profile', 'PATCH', {avatar: JSON.stringify(look)}),
     async list() { const all = await db('index') || {}; return Object.entries(all).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at); },
     async remove(id) { await db('index/' + id, 'DELETE'); await db('data/' + id, 'DELETE'); },
     async save(kind) {
@@ -748,7 +756,7 @@ let me = null, cloud;
     const f = $('#acpic').files[0]; if (!f || !me) return;
     const img = await createImageBitmap(f), c = document.createElement('canvas'), k = Math.min(img.width, img.height); c.width = c.height = 96;
     c.getContext('2d').drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, 96, 96);
-    me.pic = c.toDataURL('image/jpeg', .8); await db('profile', 'PUT', {name: me.name, pic: me.pic}); msg('Picture saved.');
+    me.pic = c.toDataURL('image/jpeg', .8); await db('profile', 'PATCH', {name: me.name, pic: me.pic}); msg('Picture saved.');
   });
   let token; try { token = localStorage.getItem('meowdit-token'); } catch {}
   if (token && ready) { me = {name: 'Player', pic: '', refresh: token}; renew().then(profile).catch(() => { me = null; show(); }); }
@@ -822,15 +830,20 @@ addEventListener('load', () => {
       if (!joints.length) joint(p, null);
       else if (par) act = {par};
       else note2 = 'Start on a green joint and drag outwards';
-    } else if (['box', 'ball', 'cyl', 'cone'].includes(tool)) {
-      const geo = tool === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : tool === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : tool === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : new THREE.ConeGeometry(.5, 1, 20, 16);
+    } else if (['box', 'ball', 'cyl', 'cone', 'ring'].includes(tool)) {
+      const geo = tool === 'ring' ? makeGeo('ring') : tool === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : tool === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : tool === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : new THREE.ConeGeometry(.5, 1, 20, 16);
       const o = add(new THREE.Mesh(geo, mat())); o.userData.kind = tool; o.position.copy(p); o.scale.setScalar(.04 * S()); act = {o, p};
     } else if (tool === 'draw') act = {pts: [p], r: .025 * S(), o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
     else {
-      const hit = caster(h).intersectObjects([...maker.children, ...props.children], false)[0]; if (!hit) return; const o = hit.object;
+      const hit = caster(h).intersectObjects([...mine(), ...props.children.filter(o => !o.userData.owner && props.visible)], false)[0]; if (!hit) return; const o = hit.object;
       const u = o.userData, isProp = o.parent === props;
       if (tool === 'paint') { if (isProp) { o.material.color.set(color); if (u.light) u.light.color.set(color); } else o.material = mat(); }
       else if (tool === 'delete') drop(o);
+      else if (tool === 'stretch') {
+        if (isProp) return; o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, size = bb.getSize(V()), rel = o.worldToLocal(hit.point.clone()).sub(bb.getCenter(V()));
+        const ax = ['x', 'y', 'z'].sort((a, b) => Math.abs(rel[b] / (size[b] || 1)) - Math.abs(rel[a] / (size[a] || 1)))[0], sign = Math.sign(rel[ax]) || 1, dir = V(); dir[ax] = 1; dir.applyQuaternion(o.quaternion);
+        act = {o, ax, sign, dir, at: p, s0: o.scale[ax], pos: o.position.clone(), dim: size[ax] || 1, far: sign > 0 ? bb.min[ax] : bb.max[ax]};
+      }
       else if (tool === 'resize') { if (!isProp) act = {o, y: p.y, s: o.scale.clone(), c: o.geometry.boundingSphere.center.clone(), pos: o.position.clone()}; }
       else { let t = o;
         if (tool === 'clone') {
@@ -843,14 +856,15 @@ addEventListener('load', () => {
   function penMove(h) {
     if (!act) return; const p = tipOf(h), o = act.o;
     if (act.p) {
-      const d = p.clone().sub(act.p), len = Math.max(.04 * S(), d.length());
-      if (tool === 'cyl' || tool === 'cone') {
-        o.position.copy(act.p).addScaledVector(d, .5); o.scale.set(.12 * S(), len, .12 * S());
-        o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
-      } else o.scale.setScalar(len * 2);
+      const d = p.clone().sub(act.p);
+      const min = .02 * S(); o.position.copy(act.p).addScaledVector(d, .5);
+      o.scale.set(Math.max(min, Math.abs(d.x)), Math.max(min, Math.abs(d.y)), Math.max(min, Math.abs(d.z)));
     } else if (act.pts && act.pts[act.pts.length - 1].distanceTo(p) > .02 * S()) {
       act.pts.push(p); o.geometry.dispose();
       o.userData = {...o.userData, kind: 'tube', pts: act.pts.map(q => q.toArray()), r: act.r}; o.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(act.pts), act.pts.length * 3, act.r, 10);
+    } else if (act.ax) {
+      const n = Math.max(.01 * S(), act.s0 + p.clone().sub(act.at).dot(act.dir) * act.sign / act.dim);
+      o.scale[act.ax] = n; o.position.copy(act.pos).addScaledVector(act.dir, act.far * (act.s0 - n));
     } else if (act.s) {
       const k = Math.min(5, Math.max(.2, Math.exp((p.y - act.y) * 3 / S())));
       o.scale.copy(act.s).multiplyScalar(k);
@@ -861,20 +875,21 @@ addEventListener('load', () => {
     if (!act) return;
     if (act.held) act.home.attach(act.held);
     if (act.pts && act.pts.length < 2) drop(act.o);
+    else if (act.pts) { const o = act.o; o.geometry.computeBoundingBox(); const c = o.geometry.boundingBox.getCenter(V()); o.position.add(c); o.userData.pts = act.pts.map(q => q.clone().sub(c).toArray()); o.geometry.dispose(); o.geometry = makeGeo('tube', o.userData.pts, act.r); }
     if (act.par && h) { const p = tipOf(h); if (p.distanceTo(act.par.position) > .06 * S()) joint(p, act.par); }
     act = null;
   }
   const segDist = (p, a, b) => new THREE.Line3(a, b).closestPointToPoint(p, true, new THREE.Vector3()).distanceTo(p);
   function finishRig() {
-    if (!maker.children.length || joints.length < 2) { note2 = 'Add a shape and at least 2 joints first'; return; }
+    if (!mine().length || joints.length < 2) { note2 = 'Add a shape and at least 2 joints first'; return; }
     maker.updateMatrixWorld(true);
-    const rec = {joints: joints.map(j => ({p: j.position.toArray(), parent: joints.indexOf(j.userData.parent)})), pieces: maker.children.map(o => {
+    const rec = {joints: joints.map(j => ({p: j.position.toArray(), parent: joints.indexOf(j.userData.parent)})), pieces: mine().map(o => {
       const geo = o.geometry.clone().applyMatrix4(o.matrixWorld), attr = {};
       ['position', 'normal'].forEach(k => { const at = geo.attributes[k]; if (at) attr[k] = {array: new Float32Array(at.array), size: at.itemSize}; });
       return {attr, index: geo.index && new Uint32Array(geo.index.array), groups: geo.groups, colors: [].concat(o.material).map(c => '#' + c.color.getHexString())};
     })};
     const m = buildRig(rec, 'My rig ' + (++made)), bones = m.bones;
-    known.clear(); [maker, jg].forEach(x => { while (x.children.length) x.remove(x.children[0]); }); joints = []; history = [];
+    mine().forEach(o => maker.remove(o)); [...jg.children].forEach(o => jg.remove(o)); joints = []; history = [];
     a3ws(true); a3pick(bones[0]); a3show(true);
     if (!F.length) { F = [snap()]; cur = 0; } else { capture(); F.forEach(f => f.dirty = true); }
     tlrender(true); mode = 'pose'; note2 = '';
@@ -926,8 +941,8 @@ addEventListener('load', () => {
   /* ---------- rooms (up to 5 players) ---------- */
   const MAX = 5, others = new Map(), known = new Map(), crowd = new THREE.Group();
   let peer = null, links = [], isHost = false, room = '', typed = '', status = 'Type a 4 digit code', roster = [], ping = 0, since = 0, sent = 0, slow = 0, redraw = 0;
-  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube'];
-  const makeGeo = (k, pts, r) => k === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : k === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : k === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : k === 'cone' ? new THREE.ConeGeometry(.5, 1, 20, 16)
+  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube', 'ring'];
+  const makeGeo = (k, pts, r) => k === 'ring' ? new THREE.TorusGeometry(.5, .1, 8, 28).rotateX(Math.PI / 2) : k === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : k === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : k === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : k === 'cone' ? new THREE.ConeGeometry(.5, 1, 20, 16)
     : new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3().fromArray(p))), pts.length * 3, r, 10);
   const send = (msg, skip) => links.forEach(c => { if (c !== skip && c.open) c.send(msg); });
   const skyHex = () => A.sc.background ? '#' + A.sc.background.getHexString() : null;
@@ -936,7 +951,7 @@ addEventListener('load', () => {
   function pack(o) {
     const u = o.userData;
     if (!u.type && (!SHAPES.includes(u.kind) || (u.kind === 'tube' && !u.pts))) return null; // imported meshes stay local
-    return {t: 'obj', id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
+    return {t: 'obj', owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
   }
   function unpack(d) {
     if (held(d.id)) return;
@@ -944,17 +959,16 @@ addEventListener('load', () => {
     if (!o) {
       if (d.type) { if (!['cam', 'spot', 'bulb'].includes(d.type)) return; o = makeProp(d.type, d.color, d.size); history.pop(); }
       else { if (!SHAPES.includes(d.kind)) return; o = new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), new THREE.MeshStandardMaterial({roughness: .7})); Object.assign(o.userData, {kind: d.kind, pts: d.pts, r: d.r}); maker.add(o); }
-      o.userData.nid = d.id;
+      o.userData.nid = d.id; if (peer && d.owner !== peer.id) o.userData.owner = d.owner;
     } else if (d.kind === 'tube') { o.geometry.dispose(); o.geometry = makeGeo('tube', d.pts, d.r); Object.assign(o.userData, {pts: d.pts, r: d.r}); }
     if (!d.type) o.material = o.material.clone();
     o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
     o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.fromArray(d.s);
-    known.set(d.id, JSON.stringify(pack(o)));
   }
   // send only what changed since last time
   function syncScene() {
     const here = new Set();
-    [...maker.children, ...props.children].forEach(o => {
+    [...maker.children, ...props.children].filter(o => !o.userData.owner).forEach(o => {
       if (o.userData.kind === 'tube' && !o.userData.pts) return;
       o.userData.nid = o.userData.nid || Math.random().toString(36).slice(2, 10);
       const d = pack(o); if (!d) return; here.add(d.id);
@@ -975,23 +989,31 @@ addEventListener('load', () => {
   }
   function wear(id) {
     const a = others.get(id), d = cards.get(id); if (!a || !d) return;
+    const look = clean(d.av); dress(a.head, look, 'head'); dress(a.left, look, 'left'); dress(a.right, look, 'right');
     if (a.tag) crowd.remove(a.tag); a.tag = card(d); crowd.add(a.tag);
   }
-  const whoAmI = () => ({t: 'who', id: peer.id, name: me ? me.name : 'Guest', pic: me ? me.pic : ''});
+  const whoAmI = () => ({t: 'who', id: peer.id, name: me ? me.name : 'Guest', pic: me ? me.pic : '', av});
   function avatar(id) {
     let a = others.get(id); if (a) return a;
     a = {head: new THREE.Mesh(new THREE.SphereGeometry(.13, 32, 20), new THREE.MeshStandardMaterial({color: 0xffffff})), left: makeHand(true), right: makeHand(false)};
-    crowd.add(a.head, a.left, a.right); others.set(id, a); wear(id); return a;
+    crowd.add(a.head, a.left, a.right); a.head.userData.skinPart = true; others.set(id, a); wear(id); return a;
   }
-  function gone(id) { const a = others.get(id); if (a) crowd.remove(a.head, a.left, a.right, ...(a.tag ? [a.tag] : [])); others.delete(id); }
+  function gone(id) { dropOwned(id); const a = others.get(id); if (a) crowd.remove(a.head, a.left, a.right, ...(a.tag ? [a.tag] : [])); others.delete(id); }
   const place = (o, d) => { o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.setScalar(d.k); };
   function receive(d, c) {
     if (!d || typeof d !== 'object') return;
-    if (isHost) { if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; send(d, c); }
-    if (d.t === 'pose') {
+    if (isHost) { if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; 
+      const obj = (d.t === 'obj' || d.t === 'del') && find(d.id), rig = d.t.startsWith('rig') && theirs.get(d.id);
+      if ((obj && obj.userData.owner !== c.peer) || (rig && rig.owner !== c.peer)) return;
+      if (d.t === 'obj' || d.t === 'rig') d.owner = c.peer;
+      send(d, c); }
+    if (d.t === 'rig') { if (!theirs.has(d.id) && theirs.size < 20) { const e = {owner: d.owner, msg: d}; theirs.set(d.id, e); chain = chain.then(() => buildTheirs(e)).catch(() => {}); } }
+    else if (d.t === 'rigpose') { const e = theirs.get(d.id); if (e) { e.pose = d.pose; applyRig(e); } }
+    else if (d.t === 'rigdel') dropRig(d.id);
+    else if (d.t === 'pose') {
       if (others.size >= MAX - 1 && !others.has(d.id)) return;
       const a = avatar(d.id); place(a.head, d.head);
-      if (a.tag) { a.tag.position.copy(a.head.position); a.tag.position.y += .28 * d.head.k; a.tag.scale.set(.5 * d.head.k, .125 * d.head.k, 1); }
+      if (a.tag) { a.tag.position.copy(a.head.position); a.tag.position.y += .13 * d.head.k + .15; }
       ['left', 'right'].forEach(s => { a[s].visible = !!d[s]; if (d[s]) { place(a[s], d[s]); a[s].pose(d[s].curl, 1); } });
     } else if (d.t === 'who') { cards.set(d.id, d); wear(d.id); }
     else if (d.t === 'obj') unpack(d);
@@ -1004,7 +1026,7 @@ addEventListener('load', () => {
   }
   function leave() {
     const p = peer; peer = null; links = []; if (p) p.destroy();
-    [...others.keys()].forEach(gone); known.clear(); cards.clear(); told = ''; room = ''; roster = []; ping = 0; status = 'Type a 4 digit code';
+    [...others.keys()].forEach(gone); dropOwned(); shared.clear(); known.clear(); cards.clear(); told = ''; room = ''; roster = []; ping = 0; status = 'Type a 4 digit code';
   }
   function wire(c, p) {
     c.on('data', d => { if (p === peer) receive(d, c); });
@@ -1026,6 +1048,7 @@ addEventListener('load', () => {
       links.push(c); wire(c, p);
       [...maker.children, ...props.children].forEach(o => { const d = o.userData.nid && pack(o); if (d) c.send(d); });
       if (skyHex()) c.send({t: 'sky', c: skyHex()});
+      shared.forEach(x => { if (x.msg) { c.send(x.msg); x.sig = ''; } }); theirs.forEach(e => { c.send(e.msg); if (e.pose) c.send({t: 'rigpose', id: e.msg.id, pose: e.pose}); });
     }));
     p.on('error', e => {
       if (p !== peer) return;
@@ -1038,12 +1061,12 @@ addEventListener('load', () => {
     });
   }
   function netTick(now, input) {
-    if (menu === 'maker' && page === 3 && now - redraw > 500) { redraw = now; draw(); }
+    if ((menu === 'code' || (menu === 'maker' && page === 3)) && now - redraw > 500) { redraw = now; draw(); }
     if (!room || now - sent < 66) return; sent = now;
     const pose = (o, k) => ({p: o.getWorldPosition(V()).toArray(), q: o.getWorldQuaternion(Q()).toArray(), k});
     const msg = {t: 'pose', id: peer.id, head: {p: V().setFromMatrixPosition(A.cam.matrixWorld).toArray(), q: Q().setFromRotationMatrix(new THREE.Matrix4().extractRotation(A.cam.matrixWorld)).toArray(), k: S()}};
     hands.forEach(h => { const s = h.src && h.src.handedness; if (input[s] && h.model) msg[s] = Object.assign(pose(h.model, S()), {curl: h.curl}); });
-    send(msg);
+    send(msg); syncRigs();
     // introduce yourself again whenever who is in the room changes
     const here = (isHost ? links.map(c => c.peer) : roster).join();
     if (here && here !== told) { told = here; send(whoAmI()); if (isHost) cards.forEach(d => send(d)); }
@@ -1056,10 +1079,155 @@ addEventListener('load', () => {
     }));
     const n = !room ? 0 : isHost ? links.length + 1 : roster.length, secs = room ? Math.floor((Date.now() - since) / 1000) : 0;
     const rows = room ? ['Room ' + room, 'Players: ' + n + ' of ' + MAX, 'You are ' + (isHost ? 'the host' : 'a guest'), isHost ? 'Ping: you are hosting' : 'Ping: ' + ping + ' ms',
-      'Time: ' + Math.floor(secs / 60) + ' min ' + secs % 60 + ' s', 'Shared objects: ' + (known.size - (known.has('sky') ? 1 : 0))] : ['Not in a room'];
+      'Time: ' + Math.floor(secs / 60) + ' min ' + secs % 60 + ' s', 'Your shared shapes: ' + (known.size - (known.has('sky') ? 1 : 0))] : ['Not in a room'];
     rows.forEach((s, i) => text(s, 710, 120 + i * 65, 34));
     if (room) btn('Leave room', 560, 530, 300, 80, leave);
     text(status, 512, 700, 30);
+  }
+
+  /* ---------- main menu, avatar and mirror ---------- */
+  let screen = null, ticks = 0, shape = 'ball', size = .06, tall = false, part = 'head', dummy = null, mirror = null;
+  const KINDS = ['ball', 'box', 'cone', 'cyl', 'tube', 'ring'], SW = ['#ffffff', '#222222', '#e5484d', '#f5a623', '#ffd93d', '#46a758', '#3e8ed0', '#8e4ec6'];
+  const okColor = c => /^#[0-9a-f]{6}$/i.test(c), nums = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+  function clean(x) {
+    x = x || {};
+    const fix = a => a && typeof a.s === 'number' ? {...a, s: [a.s, a.s * (a.t || 1), a.s]} : a;
+    const ok = a => a && ['head', 'left', 'right'].includes(a.on) && KINDS.includes(a.k) && okColor(a.c) && nums(a.p, 3) && nums(a.q, 4) && nums(a.s, 3) && (a.k !== 'tube' || (Array.isArray(a.pts) && a.pts.length > 1 && a.pts.length <= 200 && a.pts.every(q => nums(q, 3)) && a.r > 0 && a.r < 1));
+    return {head: okColor(x.head) ? x.head : '#ffffff', hands: okColor(x.hands) ? x.hands : '#cccccc', acc: (Array.isArray(x.acc) ? x.acc : []).map(fix).filter(ok).slice(0, 40)};
+  }
+  let av = clean(); try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {}
+  function dress(root, look, where) {
+    root.traverse(o => { if (o.userData.skinPart) o.material.color.set(look.head); else if (o.isSkinnedMesh) [].concat(o.material).forEach(m => m.color.set(look.hands)); });
+    if (root.userData.acc) root.remove(root.userData.acc);
+    const g = root.userData.acc = new THREE.Group(); root.add(g);
+    look.acc.filter(a => a.on === where).forEach(a => {
+      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), new THREE.MeshStandardMaterial({color: a.c, roughness: .6}));
+      o.scale.fromArray(a.s).clampScalar(.005, 1.5); o.position.fromArray(a.p).clampLength(0, 1); o.quaternion.fromArray(a.q); g.add(o);
+    });
+  }
+  let brush = '#e5484d';
+  addEventListener('meowdit-avatar', () => { try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {} if (rig) wearMine(); });
+  function wearMine() {
+    dress(head, av, 'head');
+    hands.forEach(h => { if (h.model) dress(h.model, av, h.left ? 'left' : 'right'); });
+    if (dummy) ['head', 'left', 'right'].forEach(k => dress(dummy[k], av, k));
+  }
+  function keep() {
+    wearMine();
+    try { localStorage.setItem('meowdit-avatar', JSON.stringify(av)); } catch {}
+    if (me && cloud) cloud.putAvatar(av).catch(() => {});
+  }
+  function makeDummy() {
+    const d = {all: new THREE.Group(), targets: []};
+    const solid = (r, opacity) => new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshStandardMaterial({transparent: opacity < 1, opacity}));
+    d.head = new THREE.Group(); const face = solid(.13, 1); face.userData.skinPart = true; d.head.add(face); d.head.position.set(.78, .14, .05); d.head.rotation.y = Math.PI;
+    d.targets.push([face, d.head, 'head']); d.all.add(d.head);
+    ['left', 'right'].forEach((k, i) => {
+      const g = d[k] = makeHand(k === 'left'), shell = solid(.055, .15); g.add(shell); g.position.set(.66 + i * .26, -.22, .05); g.rotation.x = Math.PI / 2;
+      d.targets.push([shell, g, k]); d.all.add(g);
+    });
+    Object.values(d).slice(2).forEach(g => g.scale.setScalar(1.6));
+    d.head.scale.setScalar(1.6); pad.add(d.all); return d;
+  }
+  function go(to) { exitStudio(); screen = to; if (to === 'avatar') { if (!dummy) dummy = makeDummy(); wearMine(); } }
+  function drawScreen(g, btn, text) {
+    const sw = (c, x, y, act) => { btn('', x, y, 100, 80, act); g.fillStyle = c; g.fillRect(x + 8, y + 8, 84, 64); };
+    if (menu === 'main') {
+      text('Meowdit', 512, 80, 80); text('Pick your colour', 512, 200);
+      SW.forEach((c, i) => sw(c, 72 + i * 112, 240, () => { av.head = av.hands = c; keep(); }));
+      g.fillStyle = av.head; g.fillRect(462, 335, 100, 30);
+      btn('Single player', 62, 400, 440, 150, () => { leave(); go(null); }); btn('Multiplayer', 522, 400, 440, 150, () => { leave(); go('code'); });
+      btn('Avatar', 292, 580, 440, 120, () => go('avatar'));
+    } else if (menu === 'code') {
+      drawRoom(btn, text); btn('Back', 560, 610, 300, 60, () => { leave(); go('main'); });
+    } else {
+      if (part === 'acc') part = 'head';
+      text('Choose a part, then a colour', 512, 30, 30);
+      [['head', 'Paint head'], ['hands', 'Paint hands']].forEach(([k, s], i) => btn(s, 20 + i * 498, 60, 486, 70, () => part = k, part === k));
+      const use = c => { av[part] = c; keep(); };
+      g.drawImage(wheel(), 20, 150);
+      hot.push({x: 20, y: 150, w: 300, h: 300, act: (x, y) => { const dx = x - 170, dy = y - 300, r = Math.hypot(dx, dy) / 150; if (r <= 1.05) use(hex((Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1, Math.min(1, r), 1)); }});
+      SW.forEach((c, i) => sw(c, 345 + (i % 4) * 165, 160 + Math.floor(i / 4) * 95, () => use(c)));
+      g.fillStyle = av[part]; g.fillRect(345, 370, 640, 60);
+      btn('Build accessories', 62, 500, 900, 120, enterStudio);
+      btn('Remove all accessories', 62, 650, 440, 85, () => { av.acc = []; keep(); }); btn('Done', 522, 650, 440, 85, () => go('main'), true);
+    }
+  }
+  function toggleMirror() {
+    if (mirror) { A.sc.remove(mirror.g); mirror.rt.dispose(); mirror = null; return; }
+    const rt = new THREE.WebGLRenderTarget(600, 800); rt.texture.repeat.x = -1; rt.texture.offset.x = 1;
+    const g = new THREE.Group(), view = new THREE.PerspectiveCamera(55, .75, .01, 200);
+    g.add(new THREE.Mesh(new THREE.PlaneGeometry(.75, 1), new THREE.MeshBasicMaterial({map: rt.texture})));
+    const e = A.cam.matrixWorld.elements, at = V().setFromMatrixPosition(A.cam.matrixWorld), fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
+    g.position.copy(at).addScaledVector(fwd, 1.3 * S()); g.position.y -= .2 * S(); g.lookAt(at.x, g.position.y, at.z); g.scale.setScalar(S());
+    A.sc.add(g); mirror = {g, rt, view};
+  }
+  function renderMirror() {
+    if (!mirror) return;
+    const {g, rt, view} = mirror, at = V().setFromMatrixPosition(A.cam.matrixWorld), shown = pad.visible;
+    view.position.copy(g.position); view.lookAt(at.x, at.y - .2 * S(), at.z);
+    g.visible = pad.visible = false; head.visible = true;
+    A.r.xr.enabled = false; A.r.setRenderTarget(rt); A.r.render(A.sc, view); A.r.setRenderTarget(null); A.r.xr.enabled = true;
+    g.visible = true; pad.visible = shown; head.visible = false;
+  }
+
+  /* ---------- ownership, shared rigs, avatar studio ---------- */
+  const mine = () => maker.children.filter(o => !o.userData.owner);
+  const shared = new Map(), theirs = new Map(); let chain = Promise.resolve(), studio = null;
+  const r4 = a => a.map(n => +n.toFixed(4));
+  const rigPose = m => ({g: r4([...m.g.position.toArray(), ...m.g.quaternion.toArray(), ...m.g.scale.toArray()]), b: m.bones.map(b => r4([...b.position.toArray(), ...b.quaternion.toArray(), ...b.scale.toArray()]))});
+  const setT = (o, a) => { o.position.fromArray(a); o.quaternion.fromArray(a, 3); o.scale.fromArray(a, 7); };
+  const applyRig = e => { if (e.m && e.pose) { setT(e.m.g, e.pose.g); e.m.bones.forEach((b, i) => e.pose.b[i] && setT(b, e.pose.b[i])); } };
+  function syncRigs() {
+    M.forEach(m => {
+      let s = shared.get(m);
+      if (!s) {
+        shared.set(m, s = {id: Math.random().toString(36).slice(2, 10), sig: ''});
+        cloud.encode(m).then(data => { if (data && data.length < 9e6 && peer && shared.get(m) === s) send(s.msg = {t: 'rig', id: s.id, owner: peer.id, name: m.name, data}); }).catch(() => {});
+      } else if (s.msg) { const pose = rigPose(m), sig = JSON.stringify(pose); if (sig !== s.sig) { s.sig = sig; send({t: 'rigpose', id: s.id, pose}); } }
+    });
+    shared.forEach((s, m) => { if (!M.includes(m)) { shared.delete(m); send({t: 'rigdel', id: s.id}); } });
+  }
+  // another player's rig is shown in the world but kept out of your editor
+  async function buildTheirs(e) {
+    const x = cloud.decode(e.msg.data), sel = aSel, before = M.length, frames = F.length;
+    if (x.recipe) buildRig(x.recipe, e.msg.name); else if (x.files) await a3load(x.files); else return;
+    const m = M[before]; if (!m) return;
+    M.splice(before); A.sc.remove(m.help); m.bones.forEach(b => b.userData.mk.visible = false);
+    if (!frames) { F = []; cur = 0; }
+    if (sel) a3pick(sel); else { aSel = aAct = null; A.tc.detach(); }
+    if (theirs.get(e.msg.id) !== e) { A.sc.remove(m.g); return; }
+    e.m = m; applyRig(e);
+  }
+  function dropRig(id) { const e = theirs.get(id); if (e && e.m) A.sc.remove(e.m.g); theirs.delete(id); }
+  function dropOwned(who) {
+    [...maker.children, ...props.children].forEach(o => { const w = o.userData.owner; if (w && (!who || w === who)) drop(o); });
+    theirs.forEach((e, id) => { if (!who || e.owner === who) dropRig(id); });
+  }
+  function enterStudio() {
+    const d = makeDummy(), stash = [...maker.children], old = history;
+    A.sc.add(d.all); d.all.scale.setScalar(1.5); d.all.position.set(0, .5, 1).addScaledVector(new THREE.Vector3(.78, .14, .05), -1.5);
+    d.targets.forEach(t => t[0].material.opacity === 1 || (t[0].visible = false));
+    ['head', 'left', 'right'].forEach(k => dress(d[k], {...av, acc: []}, k)); d.all.updateMatrixWorld(true);
+    stash.forEach(o => maker.remove(o)); history = []; props.visible = jg.visible = false;
+    av.acc.forEach(a => {
+      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), new THREE.MeshStandardMaterial({color: a.c, roughness: .7}));
+      Object.assign(o.userData, {kind: a.k, pts: a.pts, r: a.r});
+      new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(d[a.on].matrixWorld).decompose(o.position, o.quaternion, o.scale);
+      maker.add(o);
+    });
+    studio = {d, stash, old}; screen = null; page = 1; tool = 'box'; mode = 'pen'; note2 = 'Build on the model, then press Save avatar';
+  }
+  function exitStudio() {
+    if (!studio) return;
+    penUp(); const {d, stash, old} = studio; d.all.updateMatrixWorld(true); maker.updateMatrixWorld(true);
+    av.acc = maker.children.filter(o => SHAPES.includes(o.userData.kind)).map(o => {
+      const at = wp(o), on = ['head', 'left', 'right'].sort((a, b) => wp(d[a]).distanceTo(at) - wp(d[b]).distanceTo(at))[0];
+      const p = V(), q = Q(), s = V(); new THREE.Matrix4().copy(d[on].matrixWorld).invert().multiply(o.matrixWorld).decompose(p, q, s);
+      return {on, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r};
+    }).slice(0, 40);
+    A.sc.remove(d.all); [...maker.children].forEach(o => maker.remove(o)); stash.forEach(o => maker.add(o));
+    history = old; props.visible = jg.visible = true; studio = null; note2 = ''; mode = 'rotate'; keep();
   }
 
   /* ---------- menus ---------- */
@@ -1068,16 +1236,18 @@ addEventListener('load', () => {
     g.fillStyle = '#1f1f23'; g.fillRect(0, 0, 1024, 768); g.textBaseline = 'middle'; g.textAlign = 'center';
     const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = size + 'px system-ui'; g.fillText(s, x, y); };
     const btn = (s, x, y, w, h, act, on) => { g.fillStyle = on ? '#b8651b' : '#3a3a40'; g.fillRect(x, y, w, h); text(s, x + w / 2, y + h / 2); hot.push({x, y, w, h, act}); };
-    const tabs = () => ['Build', 'Scene', 'Room'].forEach((t, i) => btn('Page ' + (i + 1) + ': ' + t, 20 + i * 332, 10, 320, 60, () => page = i + 1, page === i + 1));
-    if (menu === 'saves') drawSaves(btn, text);
+    const tabs = () => (studio ? [] : ['Build', 'Scene', 'Room']).forEach((t, i) => btn('Page ' + (i + 1) + ': ' + t, 20 + i * 332, 10, 320, 60, () => page = i + 1, page === i + 1));
+    if (['main', 'avatar', 'code'].includes(menu)) drawScreen(g, btn, text);
+    else if (menu === 'saves') drawSaves(btn, text);
     else if (menu === 'maker' && page === 3) { tabs(); drawRoom(btn, text); }
     else if (menu === 'maker') {
       tabs();
-      const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint']]
+      const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint']]
         : [['cam','Camera'],['spot','Spotlight'],['bulb','Lamp'],['grab','Grab'],['paint','Paint'],['clone','Clone'],['delete','Delete']];
-      const cell = (i, s, act, on) => btn(s, 20 + (i % 4) * 249, 85 + Math.floor(i / 4) * 85, 237, 75, act, on);
+      const cols = page === 1 ? 5 : 4, cell = (i, s, act, on) => btn(s, 20 + (i % cols) * (996 / cols), 85 + Math.floor(i / cols) * 85, 996 / cols - 12, 75, act, on);
+      if (studio) list.splice(list.findIndex(x => x[0] === 'joint'), 1, ['ring', 'Ring']);
       list.forEach(([t, s], i) => cell(i, s, () => { tool = t; mode = 'pen'; note2 = ''; }, mode === 'pen' && tool === t));
-      if (page === 1) cell(11, 'Finish rig', finishRig); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
+      if (page === 1) cell(12, studio ? 'Save avatar' : 'Finish rig', studio ? () => go('main') : finishRig); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
       // colour wheel and brightness bar
       g.drawImage(wheel(), 20, 345);
       const c = hsv[target];
@@ -1106,7 +1276,8 @@ addEventListener('load', () => {
       btn('Reset size and place', 20, 400, 486, 80, goHome);
       btn('Exit VR to load a model', 518, 400, 486, 80, () => A.r.xr.getSession().end());
       ['Hold A: this menu. Hold X: save and load', 'Hold B: maker pen. Hold Y: Rotate, Move, Scale, Free Move, Pose', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Grip: pull to fly. Both grips: shrink, grow, turn']
-        .forEach((s, i) => text(s, 512, 520 + i * 44, 28));
+        .forEach((s, i) => text(s, 512, 625 + i * 26, 22));
+      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 505, 486, 85, toggleMirror, !!mirror); btn('Main menu', 518, 505, 486, 85, () => { leave(); go('main'); });
     }
     tex.needsUpdate = true;
   }
@@ -1132,7 +1303,7 @@ addEventListener('load', () => {
   }
   function showMenu(kind) {
     if (kind === menu) return;
-    menu = kind; pad.visible = !!kind; if (!kind) return;
+    menu = kind; pad.visible = !!kind; if (dummy) dummy.all.visible = kind === 'avatar'; if (!kind) return;
     if (kind === 'saves') { sure = ''; if (me && !busy) job(async () => ''); }
     const e = A.cam.matrixWorld.elements, head = V().setFromMatrixPosition(A.cam.matrixWorld);
     const fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
@@ -1262,6 +1433,7 @@ addEventListener('load', () => {
     if (!h.model || h.left !== left) {
       if (h.model) rig.remove(h.model);
       try { h.model = makeHand(left); h.left = left; rig.add(h.model); } catch (e) { console.error('Hand model failed', e); h.model = new THREE.Group(); h.model.pose = () => {}; h.left = left; h.dot.scale.setScalar(2.5); h.plain = true; rig.add(h.model); }
+      dress(h.model, av, left ? 'left' : 'right');
     }
     h.model.position.copy(h.grip.position); h.model.quaternion.copy(h.aim.quaternion);
     const value = i => b[i] ? b[i].value : 0, touched = i => !!(b[i] && b[i].touched);
@@ -1272,6 +1444,7 @@ addEventListener('load', () => {
   /* ---------- head ---------- */
   const body = new THREE.Group(), head = new THREE.Group();
   head.add(new THREE.Mesh(new THREE.SphereGeometry(.13, 32, 20), new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .6})));
+  head.children[0].userData.skinPart = true;
   body.add(head); head.visible = false; // hidden from your own eyes, shown to scene cameras
   function placeBody() {
     const e = A.cam.matrixWorld.elements;
@@ -1298,15 +1471,16 @@ addEventListener('load', () => {
       input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5)};
     });
     const R = input.right, L = input.left, hit = (side, v) => input[side] && input[side][v] && !(prev[side] || {})[v];
-    locomote(R, L, dt); sizeDots(); rig.updateMatrixWorld(true); placeBody();
-    const want = R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : null;
+    if (screen === 'code' && room) go(null);
+    if (!screen) locomote(R, L, dt); sizeDots(); rig.updateMatrixWorld(true); placeBody();
+    const want = screen ? (++ticks > 5 ? screen : null) : R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : null;
     if (want) { release(); penUp(); }
     showMenu(want);
     // the hand that last pulled its trigger (or grabbed a joint) holds the tool
     if (!drag && !act) ['left', 'right'].forEach(s => { if (hit(s, 'trigger') || (hit(s, 'grip') && claimed[s])) active = s; });
     if (!input[active]) { release(); penUp(); active = R ? 'right' : 'left'; }
     const c = input[active];
-    stick.visible = mode === 'pen' && !!c;
+    stick.visible = mode === 'pen' && !!c && !screen;
     if (c && stick.parent !== c.h.aim) c.h.aim.add(stick);
     Object.entries(input).forEach(([side, i]) => {
       if (!i.h.ray) return;
@@ -1318,7 +1492,7 @@ addEventListener('load', () => {
       const near = (mode === 'free' || mode === 'pose') && touching(wp(i.h.grip));
       i.h.dot.visible = !!near || !!i.h.plain; i.h.dot.material.color.set(near ? 0x55ff88 : 0xf2c49b);
     });
-    if (c && !menu) {
+    if (c && !menu && !screen) {
       const t = hit(active, 'trigger'), gr = hit(active, 'grip') && claimed[active];
       if (mode === 'pen') {
         if (t) penDown(c.h);
@@ -1343,6 +1517,7 @@ addEventListener('load', () => {
     netTick(now, input);
     A.tc.visible = false;
     head.visible = true; renderCams(); head.visible = false;
+    renderMirror();
     A.r.render(A.sc, A.cam);
   }
 
@@ -1351,13 +1526,13 @@ addEventListener('load', () => {
     try {
       const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor']});
       s.addEventListener('end', () => {
-        release(); penUp(); if (playing) tlplay(); showMenu(null);
+        release(); penUp(); exitStudio(); if (mirror) toggleMirror(); screen = null; if (playing) tlplay(); showMenu(null);
         A.r.setAnimationLoop(null); A.sc.remove(body, rig, rig.userData.floor, pad); rig.remove(A.cam);
         view3d(A, M.length); A.cam.scale.set(1, 1, 1); A.cam.updateProjectionMatrix(); a3show($('#a3show').checked);
         start.hidden = false; F.forEach(f => f.dirty = true); thSoon(200);
       });
       await A.r.xr.setSession(s);
-      goHome(); rig.add(A.cam); A.sc.add(maker, jg, props, body, crowd); A.sc.add(rig, rig.userData.floor, pad);
+      goHome(); wearMine(); ticks = 0; go('main'); rig.add(A.cam); A.sc.add(maker, jg, props, body, crowd); A.sc.add(rig, rig.userData.floor, pad);
       start.hidden = true; a3show(true); A.r.setAnimationLoop(tick);
     } catch (e) { note('VR did not start: ' + e.message); }
   }
