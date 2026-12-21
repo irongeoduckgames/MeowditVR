@@ -247,6 +247,8 @@ body:has(#a3:not([hidden]) #a3ws:not([hidden])) #cat{display:none}
 <script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js"></script>
 <script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
 <script defer="" src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/math/ConvexHull.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/geometries/ConvexGeometry.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 async function save(b, name) {
@@ -702,6 +704,7 @@ let me = null, cloud;
     decode: s => { const x = unpack(s); if (x.files) x.files = x.files.map(f => new File([unb64(f.b)], f.name)); return x; },
     putAvatar: look => db('profile', 'PATCH', {avatar: JSON.stringify(look)}),
     async list() { const all = await db('index') || {}; return Object.entries(all).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at); },
+    rename: (id, name) => db('index/' + id, 'PATCH', {name}),
     async remove(id) { await db('index/' + id, 'DELETE'); await db('data/' + id, 'DELETE'); },
     async save(kind) {
       if (!me) throw new Error('Log in before entering VR');
@@ -727,14 +730,17 @@ let me = null, cloud;
       if (!data) throw new Error('That save is empty');
       const x = unpack(data);
       if (item.kind === 'rig') {
-        if (x.files) await a3load(x.files.map(f => new File([unb64(f.b)], f.name)));
+        if (x.files) {
+          const before = M.length; await a3load(x.files.map(f => new File([unb64(f.b)], f.name)));
+          if (item.name && M.length > before) M[M.length - 1].name = item.name;
+        }
         else {
-          const m = buildRig(x.recipe, item.rig);
+          const m = buildRig(x.recipe, item.name || item.rig);
           a3ws(true); a3pick(m.bones[0]);
           if (!F.length) { F = [snap()]; cur = 0; } else { capture(); F.forEach(f => f.dirty = true); }
           tlrender(true);
         }
-        return 'Loaded ' + item.rig;
+        return 'Loaded ' + (item.name || item.rig);
       }
       const fits = m => m.bones.length === x.bones.length && m.bones.every((b, i) => b.name === x.bones[i]);
       const m = aAct && fits(aAct) ? aAct : M.find(fits);
@@ -833,7 +839,10 @@ addEventListener('load', () => {
     } else if (['box', 'ball', 'cyl', 'cone', 'ring'].includes(tool)) {
       const geo = tool === 'ring' ? makeGeo('ring') : tool === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : tool === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : tool === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : new THREE.ConeGeometry(.5, 1, 20, 16);
       const o = add(new THREE.Mesh(geo, mat())); o.userData.kind = tool; o.position.copy(p); o.scale.setScalar(.04 * S()); act = {o, p};
-    } else if (tool === 'draw') act = {pts: [p], r: .025 * S(), o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
+    } else if (tool === 'draw' || tool === 'blob') {
+      act = {pts: [p], k: tool === 'blob' ? 'blob' : 'tube', r: (tool === 'blob' ? .015 : .025) * S(), o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
+      if (act.k === 'blob') { act.o.userData = {kind: 'blob', pts: [p.toArray()], r: act.r}; act.o.geometry = blobGeo(act.o.userData.pts, act.r); }
+    }
     else {
       const hit = caster(h).intersectObjects([...mine(), ...props.children.filter(o => !o.userData.owner && props.visible)], false)[0]; if (!hit) return; const o = hit.object;
       const u = o.userData, isProp = o.parent === props;
@@ -859,9 +868,9 @@ addEventListener('load', () => {
       const d = p.clone().sub(act.p);
       const min = .02 * S(); o.position.copy(act.p).addScaledVector(d, .5);
       o.scale.set(Math.max(min, Math.abs(d.x)), Math.max(min, Math.abs(d.y)), Math.max(min, Math.abs(d.z)));
-    } else if (act.pts && act.pts[act.pts.length - 1].distanceTo(p) > .02 * S()) {
+    } else if (act.pts && act.pts.length < 200 && act.pts[act.pts.length - 1].distanceTo(p) > .02 * S()) {
       act.pts.push(p); o.geometry.dispose();
-      o.userData = {...o.userData, kind: 'tube', pts: act.pts.map(q => q.toArray()), r: act.r}; o.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(act.pts), act.pts.length * 3, act.r, 10);
+      o.userData = {...o.userData, kind: act.k, pts: act.pts.map(q => q.toArray()), r: act.r}; o.geometry = makeGeo(act.k, o.userData.pts, act.r);
     } else if (act.ax) {
       const n = Math.max(.01 * S(), act.s0 + p.clone().sub(act.at).dot(act.dir) * act.sign / act.dim);
       o.scale[act.ax] = n; o.position.copy(act.pos).addScaledVector(act.dir, act.far * (act.s0 - n));
@@ -874,8 +883,8 @@ addEventListener('load', () => {
   function penUp(h) {
     if (!act) return;
     if (act.held) act.home.attach(act.held);
-    if (act.pts && act.pts.length < 2) drop(act.o);
-    else if (act.pts) { const o = act.o; o.geometry.computeBoundingBox(); const c = o.geometry.boundingBox.getCenter(V()); o.position.add(c); o.userData.pts = act.pts.map(q => q.clone().sub(c).toArray()); o.geometry.dispose(); o.geometry = makeGeo('tube', o.userData.pts, act.r); }
+    if (act.pts && act.pts.length < 2 && act.k !== 'blob') drop(act.o);
+    else if (act.pts) { const o = act.o; o.geometry.computeBoundingBox(); const c = o.geometry.boundingBox.getCenter(V()); o.position.add(c); o.userData.pts = act.pts.map(q => q.clone().sub(c).toArray()); o.geometry.dispose(); o.geometry = makeGeo(act.k, o.userData.pts, act.r); }
     if (act.par && h) { const p = tipOf(h); if (p.distanceTo(act.par.position) > .06 * S()) joint(p, act.par); }
     act = null;
   }
@@ -941,8 +950,10 @@ addEventListener('load', () => {
   /* ---------- rooms (up to 5 players) ---------- */
   const MAX = 5, others = new Map(), known = new Map(), crowd = new THREE.Group();
   let peer = null, links = [], isHost = false, room = '', typed = '', status = 'Type a 4 digit code', roster = [], ping = 0, since = 0, sent = 0, slow = 0, redraw = 0;
-  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube', 'ring'];
-  const makeGeo = (k, pts, r) => k === 'ring' ? new THREE.TorusGeometry(.5, .1, 8, 28).rotateX(Math.PI / 2) : k === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : k === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : k === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : k === 'cone' ? new THREE.ConeGeometry(.5, 1, 20, 16)
+  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube', 'ring', 'blob', 'mesh'];
+  const blobGeo = (pts, r) => new THREE.ConvexGeometry(pts.flatMap(p => [[r,0,0],[-r,0,0],[0,r,0],[0,-r,0],[0,0,r],[0,0,-r]].map(d => new THREE.Vector3(p[0] + d[0], p[1] + d[1], p[2] + d[2]))));
+  function meshGeo(flat) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3)); g.computeVertexNormals(); return g; }
+  const makeGeo = (k, pts, r) => k === 'blob' ? blobGeo(pts, r) : k === 'mesh' ? meshGeo(pts) : k === 'ring' ? new THREE.TorusGeometry(.5, .1, 8, 28).rotateX(Math.PI / 2) : k === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : k === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : k === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : k === 'cone' ? new THREE.ConeGeometry(.5, 1, 20, 16)
     : new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3().fromArray(p))), pts.length * 3, r, 10);
   const send = (msg, skip) => links.forEach(c => { if (c !== skip && c.open) c.send(msg); });
   const skyHex = () => A.sc.background ? '#' + A.sc.background.getHexString() : null;
@@ -950,7 +961,7 @@ addEventListener('load', () => {
   const held = id => act && act.held && act.held.userData.nid === id;
   function pack(o) {
     const u = o.userData;
-    if (!u.type && (!SHAPES.includes(u.kind) || (u.kind === 'tube' && !u.pts))) return null; // imported meshes stay local
+    if (!u.type && (!SHAPES.includes(u.kind) || (['tube', 'blob', 'mesh'].includes(u.kind) && !u.pts))) return null; // imported meshes stay local
     return {t: 'obj', owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
   }
   function unpack(d) {
@@ -960,7 +971,7 @@ addEventListener('load', () => {
       if (d.type) { if (!['cam', 'spot', 'bulb'].includes(d.type)) return; o = makeProp(d.type, d.color, d.size); history.pop(); }
       else { if (!SHAPES.includes(d.kind)) return; o = new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), new THREE.MeshStandardMaterial({roughness: .7})); Object.assign(o.userData, {kind: d.kind, pts: d.pts, r: d.r}); maker.add(o); }
       o.userData.nid = d.id; if (peer && d.owner !== peer.id) o.userData.owner = d.owner;
-    } else if (d.kind === 'tube') { o.geometry.dispose(); o.geometry = makeGeo('tube', d.pts, d.r); Object.assign(o.userData, {pts: d.pts, r: d.r}); }
+    } else if (d.kind === 'tube' || d.kind === 'blob') { o.geometry.dispose(); o.geometry = makeGeo(d.kind, d.pts, d.r); Object.assign(o.userData, {pts: d.pts, r: d.r}); }
     if (!d.type) o.material = o.material.clone();
     o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
     o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.fromArray(d.s);
@@ -1026,7 +1037,7 @@ addEventListener('load', () => {
   }
   function leave() {
     const p = peer; peer = null; links = []; if (p) p.destroy();
-    [...others.keys()].forEach(gone); dropOwned(); shared.clear(); known.clear(); cards.clear(); told = ''; room = ''; roster = []; ping = 0; status = 'Type a 4 digit code';
+    [...others.keys()].forEach(gone); dropOwned(); shared.clear(); known.clear(); cards.clear(); viewing = null; told = ''; room = ''; roster = []; ping = 0; status = 'Type a 4 digit code';
   }
   function wire(c, p) {
     c.on('data', d => { if (p === peer) receive(d, c); });
@@ -1087,13 +1098,15 @@ addEventListener('load', () => {
 
   /* ---------- main menu, avatar and mirror ---------- */
   let screen = null, ticks = 0, shape = 'ball', size = .06, tall = false, part = 'head', dummy = null, mirror = null;
-  const KINDS = ['ball', 'box', 'cone', 'cyl', 'tube', 'ring'], SW = ['#ffffff', '#222222', '#e5484d', '#f5a623', '#ffd93d', '#46a758', '#3e8ed0', '#8e4ec6'];
+  const KINDS = ['ball', 'box', 'cone', 'cyl', 'tube', 'ring', 'blob'], SW = ['#ffffff', '#222222', '#e5484d', '#f5a623', '#ffd93d', '#46a758', '#3e8ed0', '#8e4ec6'];
   const okColor = c => /^#[0-9a-f]{6}$/i.test(c), nums = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
   function clean(x) {
     x = x || {};
     const fix = a => a && typeof a.s === 'number' ? {...a, s: [a.s, a.s * (a.t || 1), a.s]} : a;
-    const ok = a => a && ['head', 'left', 'right'].includes(a.on) && KINDS.includes(a.k) && okColor(a.c) && nums(a.p, 3) && nums(a.q, 4) && nums(a.s, 3) && (a.k !== 'tube' || (Array.isArray(a.pts) && a.pts.length > 1 && a.pts.length <= 200 && a.pts.every(q => nums(q, 3)) && a.r > 0 && a.r < 1));
-    return {head: okColor(x.head) ? x.head : '#ffffff', hands: okColor(x.hands) ? x.hands : '#cccccc', acc: (Array.isArray(x.acc) ? x.acc : []).map(fix).filter(ok).slice(0, 40)};
+    const ok = a => a && ['head', 'left', 'right'].includes(a.on) && KINDS.includes(a.k) && okColor(a.c) && nums(a.p, 3) && nums(a.q, 4) && nums(a.s, 3) && (!['tube', 'blob'].includes(a.k) || (Array.isArray(a.pts) && a.pts.length > (a.k === 'blob' ? 0 : 1) && a.pts.length <= 200 && a.pts.every(q => nums(q, 3)) && a.r > 0 && a.r < 1));
+    return {head: okColor(x.head) ? x.head : '#ffffff', hands: okColor(x.hands) ? x.hands : '#cccccc', acc: (Array.isArray(x.acc) ? x.acc : []).map(fix).filter(ok).slice(0, 40),
+      bio: typeof x.bio === 'string' ? x.bio.slice(0, 120) : '',
+      bg: {c: x.bg && okColor(x.bg.c) ? x.bg.c : '#3e8ed0', s: x.bg && [0, 1, 2, 3].includes(x.bg.s) ? x.bg.s : 1}};
   }
   let av = clean(); try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {}
   function dress(root, look, where) {
@@ -1130,25 +1143,36 @@ addEventListener('load', () => {
     d.head.scale.setScalar(1.6); pad.add(d.all); return d;
   }
   function go(to) { exitStudio(); screen = to; if (to === 'avatar') { if (!dummy) dummy = makeDummy(); wearMine(); } }
+  function picker(g, x, y, now, use) {
+    const [r, gr, b] = [1, 3, 5].map(i => parseInt(now.slice(i, i + 2), 16) / 255), v = Math.max(r, gr, b), d = v - Math.min(r, gr, b);
+    const h = !d ? 0 : ((v === r ? (gr - b) / d : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4) / 6 + 1) % 1, sat = v ? d / v : 0;
+    g.drawImage(wheel(), x, y);
+    hot.push({x, y, w: 300, h: 300, act: (px, py) => { const dx = px - x - 150, dy = py - y - 150, k = Math.hypot(dx, dy) / 150; if (k <= 1.05) use(hex((Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1, Math.min(1, k), v < .15 ? 1 : v)); }});
+    const fade = g.createLinearGradient(0, y, 0, y + 300); fade.addColorStop(0, hex(h, sat, 1)); fade.addColorStop(1, '#000');
+    g.fillStyle = fade; g.fillRect(x + 312, y, 40, 300); g.fillStyle = '#fff'; g.fillRect(x + 306, y + (1 - v) * 294, 52, 6);
+    hot.push({x: x + 306, y, w: 52, h: 300, act: (px, py) => use(hex(h, sat, Math.min(1, Math.max(0, 1 - (py - y) / 300))))});
+  }
   function drawScreen(g, btn, text) {
     const sw = (c, x, y, act) => { btn('', x, y, 100, 80, act); g.fillStyle = c; g.fillRect(x + 8, y + 8, 84, 64); };
     if (menu === 'main') {
-      text('Meowdit', 512, 80, 80); text('Pick your colour', 512, 200);
-      SW.forEach((c, i) => sw(c, 72 + i * 112, 240, () => { av.head = av.hands = c; keep(); }));
-      g.fillStyle = av.head; g.fillRect(462, 335, 100, 30);
-      btn('Single player', 62, 400, 440, 150, () => { leave(); go(null); }); btn('Multiplayer', 522, 400, 440, 150, () => { leave(); go('code'); });
-      btn('Avatar', 292, 580, 440, 120, () => go('avatar'));
+      text('Meowdit', 512, 60, 70); text('Pick your colour', 512, 130);
+      picker(g, 336, 155, av.head, c => { av.head = av.hands = c; keep(); });
+      g.fillStyle = av.head; g.fillRect(720, 265, 110, 80);
+      btn('Single player', 62, 475, 440, 135, () => { leave(); go(null); }); btn('Multiplayer', 522, 475, 440, 135, () => { leave(); go('code'); });
+      btn('Profile', 292, 630, 440, 110, () => { ptab = 'profile'; editing = null; go('avatar'); });
     } else if (menu === 'code') {
       drawRoom(btn, text); btn('Back', 560, 610, 300, 60, () => { leave(); go('main'); });
     } else {
+      dummy.all.visible = ptab === 'avatar';
+      if (!editing) [['profile', 'Profile'], ['avatar', 'Avatar']].forEach(([k, s], i) => btn(s, 20 + i * 498, 6, 486, 48, () => ptab = k, ptab === k));
+      if (ptab === 'profile') return drawProfileTab(g, btn, text);
       if (part === 'acc') part = 'head';
-      text('Choose a part, then a colour', 512, 30, 30);
+      
       [['head', 'Paint head'], ['hands', 'Paint hands']].forEach(([k, s], i) => btn(s, 20 + i * 498, 60, 486, 70, () => part = k, part === k));
       const use = c => { av[part] = c; keep(); };
-      g.drawImage(wheel(), 20, 150);
-      hot.push({x: 20, y: 150, w: 300, h: 300, act: (x, y) => { const dx = x - 170, dy = y - 300, r = Math.hypot(dx, dy) / 150; if (r <= 1.05) use(hex((Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1, Math.min(1, r), 1)); }});
-      SW.forEach((c, i) => sw(c, 345 + (i % 4) * 165, 160 + Math.floor(i / 4) * 95, () => use(c)));
-      g.fillStyle = av[part]; g.fillRect(345, 370, 640, 60);
+      picker(g, 20, 150, av[part], use);
+      SW.forEach((c, i) => sw(c, 400 + (i % 4) * 155, 160 + Math.floor(i / 4) * 95, () => use(c)));
+      g.fillStyle = av[part]; g.fillRect(400, 370, 565, 60);
       btn('Build accessories', 62, 500, 900, 120, enterStudio);
       btn('Remove all accessories', 62, 650, 440, 85, () => { av.acc = []; keep(); }); btn('Done', 522, 650, 440, 85, () => go('main'), true);
     }
@@ -1204,6 +1228,22 @@ addEventListener('load', () => {
     [...maker.children, ...props.children].forEach(o => { const w = o.userData.owner; if (w && (!who || w === who)) drop(o); });
     theirs.forEach((e, id) => { if (!who || e.owner === who) dropRig(id); });
   }
+  function unrig(m) {
+    m.g.updateMatrixWorld(true);
+    const meshes = []; m.g.traverse(o => { if (o.isMesh && !o.userData.bone) meshes.push(o); });
+    meshes.forEach(o => {
+      const geo = o.geometry.clone(), pos = geo.attributes.position, v = V();
+      if (o.isSkinnedMesh) { o.skeleton.update(); for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(o.geometry.attributes.position, i); o.boneTransform(i, v); pos.setXYZ(i, v.x, v.y, v.z); } }
+      ['skinIndex', 'skinWeight'].forEach(k => geo.deleteAttribute(k)); geo.morphAttributes = {};
+      geo.applyMatrix4(o.matrixWorld); geo.computeVertexNormals(); geo.computeBoundingBox();
+      const c = geo.boundingBox.getCenter(V()); geo.translate(-c.x, -c.y, -c.z);
+      const plain = x => { const k = x.clone(); k.skinning = false; return k; };
+      const piece = add(new THREE.Mesh(geo, Array.isArray(o.material) ? o.material.map(plain) : plain(o.material))); piece.position.copy(c);
+      const flat = (geo.index ? geo.toNonIndexed() : geo).attributes.position.array;
+      if (flat.length <= 60000 && !Array.isArray(o.material)) Object.assign(piece.userData, {kind: 'mesh', pts: Array.from(flat, n => +n.toFixed(4))});
+    });
+    a3remove(m); A.sc.add(maker, jg);
+  }
   function enterStudio() {
     const d = makeDummy(), stash = [...maker.children], old = history;
     A.sc.add(d.all); d.all.scale.setScalar(1.5); d.all.position.set(0, .5, 1).addScaledVector(new THREE.Vector3(.78, .14, .05), -1.5);
@@ -1230,6 +1270,64 @@ addEventListener('load', () => {
     history = old; props.visible = jg.visible = true; studio = null; note2 = ''; mode = 'rotate'; keep();
   }
 
+  /* ---------- profiles ---------- */
+  let ptab = 'profile', editing = null, viewing = null;
+  const imgs = new Map();
+  function drawCard(g, look, name, pic, x, y, w, h) {
+    g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+    const {c, s} = look.bg;
+    g.fillStyle = c; g.fillRect(x, y, w, h);
+    if (s === 1) { const f = g.createLinearGradient(x, y, x, y + h); f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(1, '#000'); g.fillStyle = f; g.fillRect(x, y, w, h); }
+    g.fillStyle = 'rgba(255,255,255,.25)';
+    if (s === 2) for (let i = -h; i < w; i += 70) { g.beginPath(); g.moveTo(x + i, y + h); g.lineTo(x + i + h, y); g.lineTo(x + i + h + 30, y); g.lineTo(x + i + 30, y + h); g.fill(); }
+    if (s === 3) for (let i = 30; i < w; i += 60) for (let j = 30; j < h; j += 60) { g.beginPath(); g.arc(x + i, y + j, 10, 0, 7); g.fill(); }
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x + 15, y + 15, w - 30, h - 30);
+    if (typeof pic === 'string' && pic.startsWith('data:image/jpeg;base64,') && pic.length < 30000) {
+      let img = imgs.get(pic);
+      if (!img) { img = new Image(); img.onload = () => { if (menu === 'profile' || menu === 'avatar') draw(); }; img.src = pic; imgs.set(pic, img); }
+      if (img.complete && img.width) g.drawImage(img, x + 30, y + 30, 100, 100);
+    } else { g.fillStyle = '#3e8ed0'; g.fillRect(x + 30, y + 30, 100, 100); }
+    g.fillStyle = '#fff'; g.textAlign = 'left'; g.font = '44px system-ui'; g.fillText(String(name).slice(0, 20), x + 150, y + 80, w - 180);
+    g.font = '28px system-ui';
+    const lines = []; let line = '';
+    for (const word of (look.bio || 'No bio yet.').split(' ')) {
+      if (line && g.measureText(line + ' ' + word).width > w - 70) { lines.push(line); line = word; } else line = line ? line + ' ' + word : word;
+    }
+    [...lines, line].slice(0, Math.floor((h - 160) / 34)).forEach((t, i) => g.fillText(t, x + 35, y + 165 + i * 34, w - 70));
+    g.restore(); g.textAlign = 'center';
+  }
+  function drawProfileTab(g, btn, text) {
+    const mineCard = (y, h) => drawCard(g, av, me ? me.name : 'Guest', me && me.pic, 62, y, 900, h);
+    if (editing === 'bio') {
+      text(av.bio.slice(0, 60), 512, 90, 28); text(av.bio.slice(60), 512, 130, 28); text(av.bio.length + ' / 120', 512, 175, 24);
+      const type = k => { av.bio = (av.bio + k).slice(0, 120); keep(); };
+      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', "ZXCVBNM,.!"].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 205 + y * 95, 92, 85, () => type(av.bio && !/[.!?] $/.test(av.bio) ? k.toLowerCase() : k))));
+      btn('Space', 14, 595, 390, 80, () => type(' ')); btn("'", 414, 595, 90, 80, () => type("'")); btn('?', 514, 595, 90, 80, () => type('?'));
+      btn('Backspace', 614, 595, 190, 80, () => { av.bio = av.bio.slice(0, -1); keep(); }); btn('Clear', 814, 595, 196, 80, () => { av.bio = ''; keep(); });
+      btn('Done', 262, 690, 500, 70, () => editing = null, true);
+    } else if (editing === 'bg') {
+      mineCard(65, 250);
+      picker(g, 62, 340, av.bg.c, c => { av.bg.c = c; keep(); });
+      ['Plain', 'Fade', 'Stripes', 'Dots'].forEach((s, i) => btn(s, 470 + (i % 2) * 250, 350 + Math.floor(i / 2) * 110, 235, 95, () => { av.bg.s = i; keep(); }, av.bg.s === i));
+      btn('Done', 262, 670, 500, 80, () => editing = null, true);
+    } else {
+      mineCard(75, 440);
+      btn('Edit bio', 62, 540, 440, 100, () => editing = 'bio'); btn('Background', 522, 540, 440, 100, () => editing = 'bg');
+      btn('Done', 262, 660, 500, 90, () => go('main'), true);
+    }
+  }
+  function drawViewing(g, btn) {
+    const d = cards.get(viewing); if (!d) return;
+    drawCard(g, clean(d.av), d.name || 'Guest', d.pic, 62, 50, 900, 560);
+    btn('Close', 312, 650, 400, 90, () => viewing = null);
+  }
+  // the player whose name tag a hand is pointing at
+  function aimedTag(h) {
+    const rc = caster(h);
+    for (const [id, a] of others) if (a.tag && cards.has(id) && rc.ray.distanceToPoint(a.tag.position) < .14) return id;
+    return null;
+  }
+
   /* ---------- menus ---------- */
   function draw() {
     const g = cv.getContext('2d'); hot = [];
@@ -1238,16 +1336,17 @@ addEventListener('load', () => {
     const btn = (s, x, y, w, h, act, on) => { g.fillStyle = on ? '#b8651b' : '#3a3a40'; g.fillRect(x, y, w, h); text(s, x + w / 2, y + h / 2); hot.push({x, y, w, h, act}); };
     const tabs = () => (studio ? [] : ['Build', 'Scene', 'Room']).forEach((t, i) => btn('Page ' + (i + 1) + ': ' + t, 20 + i * 332, 10, 320, 60, () => page = i + 1, page === i + 1));
     if (['main', 'avatar', 'code'].includes(menu)) drawScreen(g, btn, text);
+    else if (menu === 'profile') drawViewing(g, btn);
     else if (menu === 'saves') drawSaves(btn, text);
     else if (menu === 'maker' && page === 3) { tabs(); drawRoom(btn, text); }
     else if (menu === 'maker') {
       tabs();
-      const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint']]
+      const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint'],['blob','Blob']]
         : [['cam','Camera'],['spot','Spotlight'],['bulb','Lamp'],['grab','Grab'],['paint','Paint'],['clone','Clone'],['delete','Delete']];
       const cols = page === 1 ? 5 : 4, cell = (i, s, act, on) => btn(s, 20 + (i % cols) * (996 / cols), 85 + Math.floor(i / cols) * 85, 996 / cols - 12, 75, act, on);
       if (studio) list.splice(list.findIndex(x => x[0] === 'joint'), 1, ['ring', 'Ring']);
       list.forEach(([t, s], i) => cell(i, s, () => { tool = t; mode = 'pen'; note2 = ''; }, mode === 'pen' && tool === t));
-      if (page === 1) cell(12, studio ? 'Save avatar' : 'Finish rig', studio ? () => go('main') : finishRig); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
+      if (page === 1) cell(13, studio ? 'Save avatar' : 'Finish rig', studio ? () => go('main') : finishRig); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
       // colour wheel and brightness bar
       g.drawImage(wheel(), 20, 345);
       const c = hsv[target];
@@ -1273,11 +1372,22 @@ addEventListener('load', () => {
       const row = (list, y) => list.forEach(([s, act], i) => btn(s, 20 + i * 249, y, 237, 90, act));
       row([['Previous', () => goFrame(cur - 1)], ['Next', () => goFrame(cur + 1)], ['+ Frame', () => $('#tladd').click()], ['Delete frame', () => $('#tldel').click()]], 190);
       row([[playing ? 'Stop' : 'Play', () => { t0 = performance.now(); tlplay(); }], ['Undo', h3undo], ['Redo', h3redo], ['Reset pose', () => $('#a3ra').click()]], 295);
-      btn('Reset size and place', 20, 400, 486, 80, goHome);
-      btn('Exit VR to load a model', 518, 400, 486, 80, () => A.r.xr.getSession().end());
+      btn('Reset size and place', 20, 400, 318, 80, goHome);
+      btn(sureBones && sureBones === aAct ? 'Sure? Remove' : 'Remove bones', 350, 400, 324, 80, () => {
+        if (!aAct) return;
+        if (sureBones !== aAct) { sureBones = aAct; return; }
+        release(); if (playing) tlplay(); unrig(aAct); sureBones = null;
+      }, !!sureBones && sureBones === aAct);
+      btn('Exit VR to load', 686, 400, 318, 80, () => A.r.xr.getSession().end());
       ['Hold A: this menu. Hold X: save and load', 'Hold B: maker pen. Hold Y: Rotate, Move, Scale, Free Move, Pose', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Grip: pull to fly. Both grips: shrink, grow, turn']
         .forEach((s, i) => text(s, 512, 625 + i * 26, 22));
-      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 505, 486, 85, toggleMirror, !!mirror); btn('Main menu', 518, 505, 486, 85, () => { leave(); go('main'); });
+      const rigName = aAct ? aAct.name.slice(0, 14) : '';
+      btn(!aAct ? 'No rig to delete' : sureRig === aAct ? 'Sure? Delete' : 'Delete ' + rigName, 350, 505, 324, 85, () => {
+        if (!aAct) return;
+        if (sureRig !== aAct) { sureRig = aAct; return; }
+        release(); a3remove(aAct); sureRig = null;
+      }, !!aAct && sureRig === aAct);
+      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 505, 318, 85, toggleMirror, !!mirror); btn('Main menu', 686, 505, 318, 85, () => { leave(); go('main'); });
     }
     tex.needsUpdate = true;
   }
@@ -1288,22 +1398,32 @@ addEventListener('load', () => {
     try { saveNote = await fn() || ''; saves = await cloud.list(); } catch (e) { saveNote = e.message; }
     busy = false; redrawSaves();
   }
+  let renaming = null, newName = '', sureRig = null, sureBones = null;
   function drawSaves(btn, text) {
+    if (renaming) {
+      text('Rename save', 512, 50, 40); text(newName + '_', 512, 140, 46);
+      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', "ZXCVBNM.!'"].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 210 + y * 95, 92, 85, () => { if (newName.length < 24) newName += k; })));
+      btn('Space', 14, 600, 392, 80, () => { if (newName.length < 24) newName += ' '; }); btn('Backspace', 416, 600, 292, 80, () => newName = newName.slice(0, -1)); btn('Clear', 718, 600, 292, 80, () => newName = '');
+      btn('Cancel', 14, 690, 492, 70, () => renaming = null);
+      btn('Save name', 518, 690, 492, 70, () => { const id = renaming.id, name = newName.trim(); if (!name || busy) return; renaming = null; job(async () => { await cloud.rename(id, name); return 'Renamed'; }); }, true);
+      return;
+    }
     text(me ? 'Saves for ' + me.name : 'Log in before entering VR', 512, 45, 38);
     btn('Save rig', 20, 90, 486, 90, () => job(() => cloud.save('rig'))); btn('Save animation', 518, 90, 486, 90, () => job(() => cloud.save('anim')));
     const pages = Math.max(1, Math.ceil(saves.length / 5)); savePage = Math.min(savePage, pages - 1);
     saves.slice(savePage * 5, savePage * 5 + 5).forEach((x, i) => {
       const y = 205 + i * 85;
-      text(((x.kind === 'rig' ? 'Rig: ' : 'Animation: ') + x.rig).slice(0, 26), 280, y + 24, 30); text(new Date(x.at).toLocaleString(), 280, y + 56, 22);
-      btn('Load', 570, y, 210, 75, () => job(() => cloud.load(x)));
-      btn(sure === x.id ? 'Sure?' : 'Delete', 794, y, 210, 75, () => { if (sure !== x.id) sure = x.id; else job(async () => { await cloud.remove(x.id); sure = ''; return 'Deleted'; }); });
+      text(((x.kind === 'rig' ? 'Rig: ' : 'Anim: ') + (x.name || x.rig)).slice(0, 30), 250, y + 24, 28); text(new Date(x.at).toLocaleString(), 250, y + 56, 22);
+      btn('Load', 500, y, 160, 75, () => job(() => cloud.load(x)));
+      btn('Rename', 672, y, 160, 75, () => { renaming = x; newName = String(x.name || x.rig).slice(0, 24); });
+      btn(sure === x.id ? 'Sure?' : 'Delete', 844, y, 160, 75, () => { if (sure !== x.id) sure = x.id; else job(async () => { await cloud.remove(x.id); sure = ''; return 'Deleted'; }); });
     });
     btn('Newer', 20, 645, 200, 65, () => savePage = Math.max(0, savePage - 1)); btn('Older', 804, 645, 200, 65, () => savePage++);
     text('Page ' + (savePage + 1) + ' of ' + pages, 512, 678, 28); text(saveNote, 512, 740, 28);
   }
   function showMenu(kind) {
     if (kind === menu) return;
-    menu = kind; pad.visible = !!kind; if (dummy) dummy.all.visible = kind === 'avatar'; if (!kind) return;
+    menu = kind; sureRig = null; sureBones = null; pad.visible = !!kind; if (dummy) dummy.all.visible = kind === 'avatar'; if (!kind) return;
     if (kind === 'saves') { sure = ''; if (me && !busy) job(async () => ''); }
     const e = A.cam.matrixWorld.elements, head = V().setFromMatrixPosition(A.cam.matrixWorld);
     const fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
@@ -1456,7 +1576,7 @@ addEventListener('load', () => {
   let active = 'right';
   function point(h, c) {
     const hit = menu ? caster(c).intersectObject(pad)[0] : null;
-    h.ray.visible = !!menu || (active === h.src.handedness && mode !== 'free');
+    h.ray.visible = !!menu || (active === h.src.handedness && mode !== 'free') || (!screen && !!aimedTag(c));
     h.ray.scale.z = hit ? hit.distance / (3 * S()) : 1;
     h.cursor.visible = !!hit; if (hit) h.cursor.position.set(0, 0, -hit.distance / S());
     return hit;
@@ -1473,7 +1593,10 @@ addEventListener('load', () => {
     const R = input.right, L = input.left, hit = (side, v) => input[side] && input[side][v] && !(prev[side] || {})[v];
     if (screen === 'code' && room) go(null);
     if (!screen) locomote(R, L, dt); sizeDots(); rig.updateMatrixWorld(true); placeBody();
-    const want = screen ? (++ticks > 5 ? screen : null) : R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : null;
+    if (viewing && !cards.has(viewing)) viewing = null;
+    const wasViewing = viewing;
+    if (!screen && !menu && !drag && !act) Object.entries(input).forEach(([side, i]) => { if (hit(side, 'trigger')) viewing = aimedTag(i.h) || viewing; });
+    const want = screen ? (++ticks > 5 ? screen : null) : R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : viewing ? 'profile' : null;
     if (want) { release(); penUp(); }
     showMenu(want);
     // the hand that last pulled its trigger (or grabbed a joint) holds the tool
@@ -1485,7 +1608,7 @@ addEventListener('load', () => {
     Object.entries(input).forEach(([side, i]) => {
       if (!i.h.ray) return;
       const p = point(i.h, i.h);
-      if (menu && p && hit(side, 'trigger')) {
+      if (menu && p && hit(side, 'trigger') && viewing === wasViewing) {
         const x = p.uv.x * 1024, y = (1 - p.uv.y) * 768, z = hot.find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h);
         if (z) { z.act(x, y); if (A.r.xr.isPresenting) draw(); }
       }
