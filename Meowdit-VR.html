@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Meowdit</title>
+<meta name="theme-color" content="#161618">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Meowdit">
+<link rel="apple-touch-icon" sizes="180x180" href="https://irongeoduckgames.github.io/Meowdit/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="512x512" href="https://irongeoduckgames.github.io/Meowdit/icon-512.png">
+<link id="pwa-manifest" rel="manifest" href="blob:https://irongeoduckgames.github.io/e49bfd96-ed38-48aa-a8c0-95757cf6017c">
+<style>
+:root{--bg:#e6ebef;--panel:#fff;--ink:#16202a;--mute:#5b6b78;--line:#c5cfd7;--acc:#0a6c8b;--accink:#fff;--c1:#d9e0e5;--c2:#f1f4f6;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#11161b;--panel:#1b232a;--ink:#e6edf2;--mute:#92a3b0;--line:#33414b;--acc:#5cc8e6;--accink:#06222b;--c1:#222b32;--c2:#2a343c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#11161b;--panel:#1b232a;--ink:#e6edf2;--mute:#92a3b0;--line:#33414b;--acc:#5cc8e6;--accink:#06222b;--c1:#222b32;--c2:#2a343c;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;min-height:100dvh;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overscroll-behavior:contain}
+h1{font-size:17px;margin:0 6px 0 0;font-weight:700;letter-spacing:-.01em}
+.grp{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.seg{gap:0}
+.seg button{border-radius:0;margin-left:-1px}
+.seg button:first-child{border-radius:8px 0 0 8px;margin:0}
+.seg button:last-child{border-radius:0 8px 8px 0}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 12px;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:hover:not(:disabled){border-color:var(--acc)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+button.on{background:var(--acc);color:var(--accink);border-color:var(--acc);position:relative;z-index:1}
+button.go{background:var(--acc);color:var(--accink);border-color:var(--acc)}
+canvas{display:block;max-width:100%;max-height:calc(100dvh - 405px);border:1px solid var(--line);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;background:repeating-conic-gradient(var(--c1) 0 25%,var(--c2) 0 50%) 0 0/16px 16px}
+input[type=range]{accent-color:var(--acc)}
+#tabs{display:flex;gap:6px;align-items:center;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;flex:none}
+#tabs::-webkit-scrollbar{display:none}
+#tabs h1{margin-right:14px;flex:none}
+#tabs button{flex:none;white-space:nowrap}
+.crow{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+.crow label{display:flex;gap:8px;align-items:center}
+select,input[type=color]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+input[type=number]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 8px;width:84px}
+/* plain black and white */
+:root{--bg:#000;--panel:#000;--ink:#fff;--mute:#aaa;--line:#fff;--acc:#fff;--accink:#000;--c1:#222;--c2:#000;color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#000;--panel:#000;--ink:#fff;--mute:#aaa;--line:#fff;--acc:#fff;--accink:#000;--c1:#222;--c2:#000;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#000;--panel:#000;--ink:#fff;--mute:#aaa;--line:#fff;--acc:#fff;--accink:#000;--c1:#222;--c2:#000;color-scheme:dark}
+*{border-radius:0!important;box-shadow:none!important}
+body{font:15px/1.4 Arial,Helvetica,sans-serif}
+h1{font-size:18px;font-weight:700;letter-spacing:0}
+button:hover:not(:disabled){background:var(--ink);color:var(--bg)}
+button.on:hover{background:var(--ink);color:var(--bg)}
+button.on,button.go{background:var(--bg);color:var(--ink);border:2px solid var(--ink);font-weight:700}
+button:hover:not(:disabled),button.on:hover,button.go:hover:not(:disabled){background:var(--bg);color:var(--ink);outline:1px solid var(--ink);outline-offset:2px}
+:root,:root:not([data-theme="light"]),:root[data-theme="dark"]{--bg:#fff;--panel:#fff;--ink:#000;--mute:#555;--line:#000;--acc:#000;--accink:#fff;--c1:#ddd;--c2:#fff;color-scheme:light}
+#cat{flex:none;display:flex;justify-content:center;padding:6px 0;border-top:1px solid var(--line);background:var(--bg)}
+#cat img{height:130px;width:auto;display:block}
+button{min-height:38px}
+#a3{flex:1;overflow:auto;padding:20px 16px;-webkit-overflow-scrolling:touch}
+#a3drop{padding:32px 20px;text-align:center;border:2px solid var(--line);background:var(--panel);cursor:pointer}
+#a3drop b{display:block;font-size:18px;margin-bottom:4px}
+#a3drop span{color:var(--mute);font-size:14px}
+.a3wrap{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+#a3c{flex:1 1 420px;height:min(62dvh,540px);border:1px solid var(--line);background:#fff}
+#a3c canvas{width:100%!important;height:100%!important;max-width:none;max-height:none;border:none;background:none}
+#a3side{flex:0 0 270px;display:flex;flex-direction:column;gap:10px}
+#a3side label{display:flex;align-items:center;gap:8px}
+#a3side input[type=range]{flex:1;min-width:0}
+#a3side output{width:44px;text-align:right;font-variant-numeric:tabular-nums}
+#a3list{max-height:200px;overflow:auto;border:1px solid var(--line);padding:4px;display:flex;flex-direction:column;gap:3px}
+.bn{text-align:left;min-height:28px;padding:2px 8px;font-size:13px}
+#a3msg{color:var(--acc);font-weight:600;min-height:1.4em}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex}
+.chip button{min-height:30px;padding:2px 10px}
+.chip button+button{margin-left:-1px;padding:2px 8px}
+.ren{font:inherit;padding:2px 6px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);min-width:0;width:150px;min-height:30px}
+.chip .lbl{border:1px solid var(--line);padding:2px 10px;display:flex;align-items:center;font-size:14px}
+.lead{color:var(--mute);margin:0;font-size:14px}
+#a3tl{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:18px;background:var(--panel)}
+#tlstrip{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px}
+.fr{min-width:44px;flex:none}
+/* iOS / Procreate look */
+:root,:root:not([data-theme="light"]),:root[data-theme="dark"]{--bg:#161618;--panel:#2c2c2e;--ink:#fff;--mute:#98989f;--line:#3a3a3c;--acc:#0a84ff;--accink:#fff;--c1:#2a2a2c;--c2:#343437;color-scheme:dark}
+body{background:var(--bg);font:15px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,sans-serif}
+h1{font-size:19px;font-weight:700;letter-spacing:-.02em}
+nav#tabs,#a3tl{border:none;background:rgba(44,44,46,.94);box-shadow:0 6px 24px rgba(0,0,0,.4)!important}
+nav#tabs{margin:8px 12px 0;backdrop-filter:blur(20px)}
+nav#tabs,#a3tl,#a3drop{border-radius:18px!important}
+button,select,input[type=number],.ren,canvas,#a3c{border-radius:12px!important}
+#a3c,canvas{border-radius:16px!important}
+button,select,input[type=number],.ren{background:#3a3a3c;color:#fff;border:none;font-weight:500}
+button:hover:not(:disabled),button.on:hover,button.go:hover:not(:disabled){background:#4a4a4d;color:#fff;outline:none}
+button.on,button.go{background:var(--acc);color:#fff;border:none;font-weight:600}
+button.on:hover,button.go:hover:not(:disabled){background:#409cff}
+.seg{background:#3a3a3c;padding:3px;border-radius:14px!important;gap:2px}
+.seg button{background:transparent;margin:0}
+.seg button.on{background:var(--acc)}
+#tabs button{background:transparent}
+#tabs button.on{background:var(--acc)}
+.chip button.on{background:var(--acc)}
+#a3drop{border:2px dashed #48484a;background:var(--panel);color:#fff}
+#a3c{background:#2b2b2e!important;border:none!important;overflow:hidden}
+#cat{border-top:none;background:transparent}
+#cat img{filter:invert(1);opacity:.85}
+#a3list{border-color:#3a3a3c}
+
+/* animator workspace */
+#a3{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px;padding:8px 12px 12px;overflow:hidden}
+#a3drop{max-width:760px;width:100%;margin:auto}
+
+.p3{background:rgba(44,44,46,.94);border-radius:18px!important;padding:10px;box-shadow:0 6px 24px rgba(0,0,0,.4)!important;min-width:0}
+#a3top{grid-area:top;padding:6px 8px 4px}
+#a3left{grid-area:left;display:flex;flex-direction:column;gap:8px;min-height:0;overflow:hidden}
+#a3left .phead{display:flex;justify-content:space-between;align-items:center}
+#a3left #a3list{flex:1;min-height:0;max-height:none;-webkit-overflow-scrolling:touch}
+#a3c{grid-area:stage;position:relative;height:auto;min-height:0;min-width:0;flex:none}
+#a3c canvas{position:absolute;inset:0}
+#a3side{grid-area:right;flex:none;overflow:auto;min-height:0;-webkit-overflow-scrolling:touch}
+#a3bot{grid-area:bot;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:space-between}
+#tlcount{font-weight:600;font-variant-numeric:tabular-nums}
+#a3msg{min-height:0}
+#tlwrap{overflow-x:auto;overflow-y:hidden;padding-bottom:6px;scrollbar-width:thin;touch-action:pan-x;-webkit-overflow-scrolling:touch}
+#tlin{position:relative;width:max-content;min-width:100%;padding:18px 8px 4px;box-sizing:border-box;user-select:none;-webkit-user-select:none}
+#tlstrip{display:flex;gap:8px;overflow:visible;padding:0}
+#tlruler{position:absolute;left:0;right:0;top:0;height:24px;cursor:ew-resize;touch-action:none}
+#tlptr{position:absolute;top:0;bottom:0;left:0;width:2px;background:#ff453a;pointer-events:none;z-index:2;transition:transform .15s ease}
+#tlptr::before{content:"";position:absolute;top:0;left:-6px;border-left:7px solid transparent;border-right:7px solid transparent;border-top:11px solid #ff453a}
+#tlin.play #tlptr{transition:none}
+.fcell{flex:none;width:calc(var(--tw,96px) + 8px);min-height:0!important;padding:4px!important;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;line-height:1.2;font-variant-numeric:tabular-nums;border-radius:12px!important}
+.fcell canvas{width:var(--tw,96px);height:var(--thh,66px);max-width:none;max-height:none;border:none;border-radius:8px!important;background:#2b2b2e}
+body:has(#a3:not([hidden]) #a3ws:not([hidden])) #cat{display:none}
+#a3modes{width:100%}
+#a3modes button{flex:1}
+#a3rot,#a3mov,#a3scl{display:flex;flex-direction:column;gap:10px}
+
+/* resizable bars */
+#a3ws{flex:1;min-height:0;display:grid;gap:0;grid-template-columns:var(--lw,220px) 10px minmax(0,1fr) 10px var(--rw,276px);grid-template-rows:var(--th,134px) 10px minmax(0,1fr) 10px var(--bh,104px);grid-template-areas:"top top top top top" "hs hs hs hs hs" "left sl stage sr right" "hb hb hb hb hb" "bot bot bot bot bot"}
+.s-hs{grid-area:hs}.s-sl{grid-area:sl}.s-sr{grid-area:sr}.s-hb{grid-area:hb}
+.sp{position:relative;touch-action:none;z-index:3;user-select:none;-webkit-user-select:none}
+.sph{cursor:row-resize}.spv{cursor:col-resize}
+.sp::after{content:"";position:absolute;background:#48484a;border-radius:3px}
+.sph::after{left:35%;right:35%;top:50%;height:4px;margin-top:-2px}
+.spv::after{top:35%;bottom:35%;left:50%;width:4px;margin-left:-2px}
+.sp:hover::after,.sp:active::after{background:var(--acc)}
+#a3top{grid-area:top;display:flex;padding:6px 8px 4px;min-height:0}
+#tlwrap{flex:1;min-width:0}
+#a3bot{grid-area:bot;overflow:auto;align-content:flex-start;display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;justify-content:space-between;-webkit-overflow-scrolling:touch}
+.vsep{width:1px;align-self:stretch;min-height:24px;background:#48484a;margin:0 4px}
+#tlcount{font-weight:600;font-variant-numeric:tabular-nums}
+/* 2D animator */
+/* touch-friendly sizing for iPad / tablets */
+@media (pointer:coarse){
+  button{min-height:44px;padding:8px 14px}
+  .bn{min-height:38px;padding:6px 10px}
+  input[type=range]{min-height:32px}
+}
+@media (max-width:1024px){
+  #a3{overflow:auto;-webkit-overflow-scrolling:touch}
+  #a3ws{flex:none;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 54dvh auto auto auto;grid-template-areas:"top" "stage" "bot" "left" "right";gap:8px}
+  .sp{display:none}
+  #a3left #a3list{flex:none;max-height:220px}
+}
+</style>
+<style></style></head>
+<body>
+<nav id="tabs">
+  <h1>Meowdit</h1>
+</nav>
+<section id="a3">
+  <div id="a3drop" role="button" tabindex="0"><b>Drop rigged 3D models here</b><span>.glb, .gltf or .fbx files with a skeleton. Add as many as you like. If a model uses separate texture pictures, add those with it.</span></div>
+  <div id="a3ws" hidden="">
+    <div id="a3top" class="p3" style="--thh: 30px; --tw: 44px;">
+      <div id="tlwrap">
+        <div id="tlin">
+          <div id="tlruler" title="Drag here to scrub through the frames"></div>
+          <div id="tlstrip"></div>
+          <div id="tlptr"></div>
+        </div>
+      </div>
+    </div>
+    <div class="sp sph s-hs" id="a3sh" title="Drag to resize. Double-click to reset."></div>
+    <aside id="a3left" class="p3">
+      <div class="phead"><b>Models</b><button id="a3add">+ Add</button></div>
+      <div id="a3models" class="chips"></div>
+      <div class="crow" style="gap:6px"><button id="a3tex" title="Put a picture on the selected model">Import texture</button><button id="a3texx">Remove</button></div>
+      <b>Bones</b>
+      <div id="a3list"></div>
+    </aside>
+    <div class="sp spv s-sl" id="a3sl" title="Drag to resize. Double-click to reset."></div>
+    <div id="a3c"></div>
+    <div class="sp spv s-sr" id="a3sr" title="Drag to resize. Double-click to reset."></div>
+    <aside id="a3side" class="p3">
+      <div class="crow" style="gap:8px;justify-content:space-between"><b id="a3name">No bone selected</b><button id="a3rn">Rename</button></div>
+      <div class="grp seg" id="a3modes" role="group" aria-label="What the handles do">
+        <button data-m="rotate" class="on">Rotate</button>
+        <button data-m="translate">Move</button>
+        <button data-m="scale">Scale</button>
+      </div>
+      <div id="a3rot">
+        <label>Rotate X <input type="range" id="a3x" min="-180" max="180" value="0"> <output id="a3xo">0°</output></label>
+        <label>Rotate Y <input type="range" id="a3y" min="-180" max="180" value="0"> <output id="a3yo">0°</output></label>
+        <label>Rotate Z <input type="range" id="a3z" min="-180" max="180" value="0"> <output id="a3zo">0°</output></label>
+      </div>
+      <div id="a3mov" hidden="">
+        <label>Move X <input type="range" id="a3mx" min="-100" max="100" value="0"> <output id="a3mxo">0</output></label>
+        <label>Move Y <input type="range" id="a3my" min="-100" max="100" value="0"> <output id="a3myo">0</output></label>
+        <label>Move Z <input type="range" id="a3mz" min="-100" max="100" value="0"> <output id="a3mzo">0</output></label>
+      </div>
+      <div id="a3scl" hidden="">
+        <label>Scale X <input type="range" id="a3sx" min="10" max="300" value="100"> <output id="a3sxo">100%</output></label>
+        <label>Scale Y <input type="range" id="a3sy" min="10" max="300" value="100"> <output id="a3syo">100%</output></label>
+        <label>Scale Z <input type="range" id="a3sz" min="10" max="300" value="100"> <output id="a3szo">100%</output></label>
+        <label><input type="checkbox" id="a3su"> Scale all three together</label>
+      </div>
+      <div class="crow"><button id="a3rb">Reset bone</button><button id="a3ra">Reset pose</button></div>
+      <label><input type="checkbox" id="a3show" checked=""> Show bones</label>
+      <button id="a3save">Save picture</button>
+    </aside>
+    <div class="sp sph s-hb" id="a3sb" title="Drag to resize. Double-click to reset."></div>
+    <div id="a3bot" class="p3">
+      <div class="crow" style="gap:8px">
+        <button id="a3undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+        <button id="a3redo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)">Redo ↷</button>
+        <span class="vsep"></span>
+        <button id="tlprev" aria-label="Previous frame" title="Previous frame (left arrow)">◀</button>
+        <button id="tlplay" class="go">▶ Play</button>
+        <button id="tlnext" aria-label="Next frame" title="Next frame (right arrow)">▶</button>
+        <button id="tladd" title="Copy this pose into a new frame after it">+ Frame</button>
+        <button id="tldel">Delete frame</button>
+        <label>Speed <select id="tlfps"><option value="2">2 fps</option><option value="4">4 fps</option><option value="6" selected="">6 fps</option><option value="12">12 fps</option><option value="24">24 fps</option></select></label>
+        <label title="Smooth the movement between frames"><input type="checkbox" id="tween" checked=""> Tween</label>
+      </div>
+      <div class="crow" style="gap:14px"><span id="tlcount"></span><span id="a3msg" role="status"></span></div>
+      <p class="lead" style="flex-basis:100%;margin:0">Click a dot on the model or a bone in the list, then pick Rotate, Move or Scale and drag the handles, or use the sliders. Moving or scaling a bone carries the bones under it along. Drag empty space to turn the camera and scroll or pinch to zoom. Press ✎ to rename a model. Press Rename or double-click a bone to rename it. Drag the thin bars between panels to resize them, and double-click a bar to reset it.</p>
+    </div>
+  </div>
+</section>
+<input type="file" id="a3texf" accept="image/*" hidden="">
+<input type="file" id="a3f" accept=".glb,.gltf,.fbx,.png,.jpg,.jpeg,.webp,.bin" multiple="" hidden="">
+<footer id="cat"><img src="data:image/png;base64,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" alt="A kitty cat drawing"></footer>
+
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/TransformControls.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/fflate.min.js"></script>
+<script defer="" src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+async function save(b, name) {
+  let dl = null; try { dl = window.claude ? await claude.use('downloads') : null; } catch {}
+  if (dl) { try { await dl.save({filename: name, data: b}); } catch (e) { if (!e || e.code !== 'declined') amsg('Could not save the file: ' + ((e && e.message) || 'unknown error')); } return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+/* ---------- 3D (shared) ---------- */
+function nice(raw) {
+  let n = String(raw || '').replace(/^.*[:|]/, '').replace(/[._]\d{3}$/, '');
+  n = n.replace(/^(mixamorig\d*|armature|rig|skeleton|cc_base|bip\d*|def|deform)[_.\- ]+/i, '');
+  n = n.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').replace(/[_.\-]+/g, ' ');
+  const w = n.split(/\s+/).filter(Boolean).map(t => /^l$/i.test(t) ? 'Left' : /^r$/i.test(t) ? 'Right' : /^[A-Z]{2,3}$/.test(t) ? t : t[0].toUpperCase() + t.slice(1).toLowerCase());
+  const i = w.findIndex(t => t === 'Left' || t === 'Right'); if (i > 0) w.unshift(w.splice(i, 1)[0]);
+  return w.join(' ') || 'Bone';
+}
+function stage3d(el) {
+  const r = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
+  r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setClearColor(0x2b2b2e); el.append(r.domElement);
+  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(45, 1, .01, 200), ctl = new THREE.OrbitControls(cam, r.domElement);
+  ctl.enableDamping = true; ctl.autoRotateSpeed = 2; sc.add(new THREE.HemisphereLight(0xffffff, 0x999999, 1));
+  const dl = new THREE.DirectionalLight(0xffffff, .8); dl.position.set(3, 5, 4); sc.add(dl);
+  const fit = () => { const w = el.clientWidth, h = el.clientHeight; if (!w || !h) return; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); };
+  new ResizeObserver(fit).observe(el);
+  (function loop() { requestAnimationFrame(loop); if (el.clientWidth && !r.xr.isPresenting) { ctl.update(); r.render(sc, cam); } })();
+  return {r, sc, cam, ctl};
+}
+const isModel = f => ['glb', 'gltf', 'fbx'].includes(f.name.split('.').pop().toLowerCase());
+function texMgr(files) {
+  const map = new Map(); files.forEach(f => { if (!isModel(f)) map.set(f.name.toLowerCase(), URL.createObjectURL(f)); });
+  const m = new THREE.LoadingManager();
+  m.setURLModifier(u => {
+    if (/^(data|blob):/.test(u)) return u;
+    let n = u.split(/[?#]/)[0]; try { n = decodeURIComponent(n); } catch (e) {}
+    return map.get(n.split(/[\\/]/).pop().toLowerCase()) || u;
+  });
+  return m;
+}
+async function read3d(f, mgr) {
+  const ext = f.name.split('.').pop().toLowerCase(), buf = await f.arrayBuffer(), txt = () => new TextDecoder().decode(buf);
+  if (ext === 'glb' || ext === 'gltf') return new Promise((ok, no) => new THREE.GLTFLoader(mgr).parse(ext === 'glb' ? buf : txt(), '', g => ok(g.scene), no));
+  if (ext === 'fbx') return new THREE.FBXLoader(mgr).parse(buf, '');
+  throw new Error('type');
+}
+function wrap3d(obj) {
+  const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
+  obj.position.sub(mid); const g = new THREE.Group(); g.add(obj); g.scale.setScalar(2 / (Math.max(size.x, size.y, size.z) || 1)); return g;
+}
+const row3d = list => list.forEach((m, i) => m.g.position.x = (i - (list.length - 1) / 2) * 2.6);
+function view3d(S, n) { S.cam.position.set(0, 1.6 + n * .2, 3 + n * 1.3); S.ctl.target.set(0, 0, 0); S.ctl.update(); }
+function editName(el, cur, done) {
+  const i = document.createElement('input'); i.type = 'text'; i.value = cur; i.className = 'ren'; i.maxLength = 60; i.setAttribute('aria-label', 'New name');
+  el.replaceWith(i); i.focus(); i.select();
+  let fin = false;
+  const end = ok => { if (fin) return; fin = true; const v = i.value.trim(); if (i.isConnected) i.replaceWith(el); done(ok && v ? v : null); };
+  i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') end(true); else if (e.key === 'Escape') end(false); };
+  i.onblur = () => end(true);
+}
+function chip(label, active, pick, remove, rename) {
+  const w = document.createElement('div'), a = document.createElement(pick ? 'button' : 'span'), x = document.createElement('button');
+  w.className = 'chip'; a.textContent = label; if (!pick) a.className = 'lbl'; else { a.onclick = pick; if (active) a.className = 'on'; }
+  x.textContent = '\u00d7'; x.title = 'Remove'; x.setAttribute('aria-label', 'Remove ' + label); x.onclick = remove;
+  if (rename) { const p = document.createElement('button'); p.textContent = '\u270e'; p.title = 'Rename'; p.setAttribute('aria-label', 'Rename ' + label); p.onclick = () => editName(a, label, rename); w.append(a, p, x); }
+  else w.append(a, x);
+  return w;
+}
+const fileArr = fl => [...fl].filter(Boolean);
+
+/* ---------- 3D animator (posing only) ---------- */
+let A3 = null, aSel = null, aAct = null; const M = [];
+const amsg = t => $('#a3msg').textContent = t;
+function a3ws(on) { $('#a3ws').hidden = !on; $('#a3drop').hidden = on; }
+function a3init() {
+  if (A3) return A3;
+  if (!window.THREE || !THREE.OrbitControls || !THREE.TransformControls || !THREE.GLTFLoader) return null;
+  const S = stage3d($('#a3c')), r = S.r, tc = new THREE.TransformControls(S.cam, r.domElement);
+  tc.setMode('rotate'); tc.setSpace('local'); tc.setSize(.8); S.sc.add(tc);
+  tc.addEventListener('dragging-changed', e => { S.ctl.enabled = !e.value; if (e.value) h3begin(); else h3end(); }); tc.addEventListener('objectChange', a3sync);
+  const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let down = null;
+  r.domElement.addEventListener('pointerdown', e => down = {x: e.clientX, y: e.clientY, ax: tc.axis});
+  r.domElement.addEventListener('pointerup', e => {
+    if (!down || down.ax || !$('#a3show').checked || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) return;
+    const b = r.domElement.getBoundingClientRect(); ptr.set((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1);
+    ray.setFromCamera(ptr, S.cam);
+    const hit = ray.intersectObjects(M.flatMap(m => m.bones.map(b => b.userData.mk)), false)[0];
+    if (hit) a3pick(hit.object.userData.bone);
+  });
+  S.ctl.addEventListener('end', () => { clearTimeout(camT); camT = setTimeout(() => { F.forEach(f => f.dirty = true); thSoon(0); }, 450); });
+  return A3 = {...S, tc};
+}
+function a3show(v) { M.forEach(m => { m.bones.forEach(b => b.userData.mk.visible = v); m.help.visible = v; }); A3.tc.visible = v && !!aSel; }
+function a3sync() {
+  capture();
+  if (!aSel) return;
+  const i0 = initOf(aSel), k0 = wsc(aSel);
+  ['x', 'y', 'z'].forEach(k => {
+    const v = Math.round(THREE.MathUtils.radToDeg(aSel.rotation[k])); $('#a3' + k).value = v; $('#a3' + k + 'o').textContent = v + '\u00b0';
+    const mv = Math.round((aSel.position[k] - i0.p[k]) * k0 * 100); $('#a3m' + k).value = mv; $('#a3m' + k + 'o').textContent = (mv > 0 ? '+' : '') + mv;
+    const sc = Math.round(aSel.scale[k] / (i0.s[k] || 1) * 100); $('#a3s' + k).value = sc; $('#a3s' + k + 'o').textContent = sc + '%';
+  });
+}
+const wsc = b => { const v = new THREE.Vector3(); (b.parent || b).getWorldScale(v); return (v.x + v.y + v.z) / 3 || 1; };
+const initOf = b => { const m = b.userData.model; return m.init[m.bones.indexOf(b)]; };
+function a3list() {
+  const el = $('#a3list'); el.textContent = '';
+  if (!aAct) return;
+  aAct.bones.forEach(b => {
+    let n = 0, p = b.parent; while (p) { if (p.isBone) n++; p = p.parent; }
+    const x = document.createElement('button'); x.className = 'bn'; x.style.marginLeft = Math.min(n, 10) * 10 + 'px'; x.textContent = b.userData.nn; x.title = b.name || '';
+    x.onclick = () => a3pick(b); x.ondblclick = () => a3rename(x, b); b.userData.btn = x; el.append(x);
+  });
+}
+function a3hl() { if (aAct) aAct.bones.forEach(x => x.userData.btn.classList.toggle('on', x === aSel)); }
+function a3rename(el, b) {
+  editName(el, b.userData.nn, v => { if (v) b.userData.nn = v; a3list(); a3hl(); if (b === aSel) $('#a3name').textContent = b.userData.nn; });
+}
+function a3models() {
+  const el = $('#a3models'); el.textContent = '';
+  M.forEach(m => el.append(chip(m.name, m === aAct, () => a3pick(m.bones[0]), () => a3remove(m), v => { if (v) m.name = v; a3models(); })));
+}
+function a3pick(b) {
+  const m = b.userData.model; aSel = b; A3.tc.attach(b);
+  if (m !== aAct) { aAct = m; a3models(); a3list(); }
+  M.forEach(mm => mm.bones.forEach(x => {
+    const k = x.userData.mk; k.material.color.set(x === b ? 0x000000 : 0x777777); k.scale.setScalar(k.userData.s * (x === b ? 1.7 : 1));
+    if (mm === aAct) x.userData.btn.classList.toggle('on', x === b);
+  }));
+  $('#a3name').textContent = b.userData.nn; a3sync(); A3.tc.visible = $('#a3show').checked;
+}
+function a3remove(m) {
+  if (playing) tlplay();
+  if (aSel && aSel.userData.model === m) { A3.tc.detach(); aSel = null; }
+  A3.sc.remove(m.g); A3.sc.remove(m.help); M.splice(M.indexOf(m), 1); row3d(M); view3d(A3, M.length);
+  if (aAct === m) { aAct = null; if (M.length) a3pick(M[0].bones[0]); else a3list(); }
+  a3models(); if (!M.length) { a3ws(false); F = []; cur = 0; H3.u = []; H3.r = []; tlrender(true); } else { F.forEach(f => f.dirty = true); thSoon(); }
+}
+async function a3load(files) {
+  const A = a3init(); if (!A) return amsg('The 3D tools could not load. Check your connection and reload the page.');
+  if (!files.some(isModel)) return amsg('Choose a rigged model (.glb, .gltf or .fbx). Texture pictures go in together with the model.');
+  const mgr = texMgr(files); files = files.filter(isModel);
+  let msg = '', last = null;
+  for (const f of files) {
+    let obj; try { obj = await read3d(f, mgr); } catch { msg = 'Could not read ' + f.name + '. Try a .glb version of it.'; continue; }
+    const bones = []; obj.traverse(o => { if (o.isBone) bones.push(o); });
+    if (!bones.length) { msg = f.name + ' has no rig (skeleton), so it cannot be posed.'; continue; }
+    const g = wrap3d(obj); A.sc.add(g); g.updateMatrixWorld(true);
+    const m = {ext: f.name.split('.').pop().toLowerCase(), name: f.name.replace(/\.[^.]+$/, ''), g, bones, init: bones.map(b => ({p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone()}))}, used = {};
+    bones.forEach(b => {
+      const n = nice(b.name); used[n] = (used[n] || 0) + 1; b.userData.nn = used[n] > 1 ? n + ' ' + used[n] : n; b.userData.model = m;
+      const w = new THREE.Vector3(); b.getWorldScale(w);
+      const k = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({color: 0x777777, depthTest: false, transparent: true}));
+      k.renderOrder = 999; k.userData = {bone: b, s: .03 / (w.x || 1)}; k.scale.setScalar(k.userData.s); b.userData.mk = k; b.add(k);
+    });
+    m.help = new THREE.SkeletonHelper(obj); m.help.material.depthTest = false; A.sc.add(m.help);
+    M.push(m); last = m;
+  }
+  if (last) {
+    a3ws(true); row3d(M); view3d(A, M.length); a3pick(last.bones[0]); a3show($('#a3show').checked);
+    if (!F.length) { F = [snap()]; cur = 0; } else { capture(); F.forEach(f => f.dirty = true); }
+    tlrender(true);
+    if (!msg) msg = M.length + ' model' + (M.length === 1 ? '' : 's') + ' loaded. ' + last.bones.length + ' bones in ' + last.name + '.';
+  }
+  amsg(msg);
+}
+let F = [], cur = 0, playing = false, raf3 = 0;
+const snap = () => { const f = new Map(); M.forEach(m => f.set(m, m.bones.map(b => ({p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone()})))); return f; };
+const cloneF = f => { const n = new Map(); f.forEach((v, m) => n.set(m, v.map(t => ({p: t.p.clone(), q: t.q.clone(), s: t.s.clone()})))); return n; };
+const poseOf = (f, m) => f.get(m) || m.init;
+function setPose(m, A, B, t) {
+  m.bones.forEach((b, i) => {
+    if (B && t > 0) { b.position.copy(A[i].p).lerp(B[i].p, t); b.quaternion.copy(A[i].q).slerp(B[i].q, t); if (A[i].s && B[i].s) b.scale.copy(A[i].s).lerp(B[i].s, t); }
+    else { b.position.copy(A[i].p); b.quaternion.copy(A[i].q); if (A[i].s) b.scale.copy(A[i].s); }
+  });
+}
+let camT = 0, thT = 0, cells = [], lastOn = -1;
+let FW = 104; const FG = 8, FP = 8, TW = 96, TH = 66;
+function sameF(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [m, v] of a) { const w = b.get(m); if (!w) return false; for (let i = 0; i < v.length; i++) if (!v[i].q.equals(w[i].q) || !v[i].p.equals(w[i].p) || !v[i].s.equals(w[i].s)) return false; }
+  return true;
+}
+function capture() {
+  if (playing || !F.length) return;
+  const n = snap(), o = F[cur]; n.th = o.th; n.dirty = o.dirty;
+  if (!sameF(n, o)) { n.dirty = true; thSoon(); }
+  F[cur] = n;
+}
+function frameTh(f) { if (!f.th) { const c = document.createElement('canvas'); c.width = TW * 3; c.height = TH * 3; f.th = c; f.dirty = true; } return f.th; }
+function thRender(f) {
+  const c = f.th, g = c.getContext('2d'), src = A3.r.domElement, live = snap(), on = $('#a3show').checked;
+  a3show(false); M.forEach(m => setPose(m, poseOf(f, m))); A3.r.render(A3.sc, A3.cam);
+  g.fillStyle = '#2b2b2e'; g.fillRect(0, 0, c.width, c.height);
+  if (src.width && src.height) { const k = c.height / src.height, w = src.width * k; g.drawImage(src, (c.width - w) / 2, 0, w, c.height); }
+  M.forEach(m => setPose(m, poseOf(live, m))); a3show(on); f.dirty = false;
+}
+function thRun() {
+  if (playing || !A3 || !M.length || A3.r.xr.isPresenting) return;
+  const q = F.filter(f => f.dirty && f.th).sort((a, b) => (b === F[cur]) - (a === F[cur]));
+  q.slice(0, 4).forEach(thRender);
+  if (q.length > 4) thSoon(25);
+}
+function thSoon(ms) { if (thT) return; thT = setTimeout(() => { thT = 0; thRun(); }, ms == null ? 120 : ms); }
+function showCur() { M.forEach(m => setPose(m, poseOf(F[cur], m))); a3sync(); tlrender(); }
+function goFrame(i) { if (playing || !F.length) return; capture(); cur = Math.max(0, Math.min(F.length - 1, i)); showCur(); }
+function tlrender(force) {
+  const el = $('#tlstrip');
+  if (force || cells.length !== F.length) {
+    el.textContent = ''; cells = []; lastOn = -1;
+    F.forEach((f, i) => {
+      const b = document.createElement('button'), n = document.createElement('span');
+      b.className = 'fcell'; b.title = 'Frame ' + (i + 1); n.textContent = i + 1;
+      b.append(n, frameTh(f)); b.onclick = () => goFrame(i); el.append(b); cells.push(b);
+    });
+    if (F.some(f => f.dirty)) thSoon(30);
+  }
+  $('#tldel').disabled = F.length < 2 || playing; $('#tladd').disabled = $('#tlprev').disabled = $('#tlnext').disabled = playing;
+  $('#tlplay').textContent = playing ? '\u25a0 Stop' : '\u25b6 Play';
+  $('#tlin').classList.toggle('play', playing);
+  h3ui(); tlmark();
+}
+function tlmark(p) {
+  const pos = p == null ? cur : p, ptr = $('#tlptr'); ptr.hidden = !F.length;
+  ptr.style.transform = 'translateX(' + (FP + pos * (FW + FG) + FW / 2 - 1) + 'px)';
+  if (lastOn !== cur) { if (cells[lastOn]) cells[lastOn].classList.remove('on'); if (cells[cur]) cells[cur].classList.add('on'); lastOn = cur; }
+  $('#tlcount').textContent = F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : '';
+  const w = $('#tlwrap'), x = FP + pos * (FW + FG);
+  if (x < w.scrollLeft + 12) w.scrollLeft = Math.max(0, x - 12); else if (x + FW > w.scrollLeft + w.clientWidth - 12) w.scrollLeft = x + FW - w.clientWidth + 12;
+}
+function tlplay() {
+  if (!F.length) return;
+  if (playing) { playing = false; cancelAnimationFrame(raf3); M.forEach(m => setPose(m, poseOf(F[cur], m))); a3show($('#a3show').checked); a3sync(); tlrender(); return; }
+  capture(); playing = true; a3show(false);
+  const t0 = performance.now();
+  const step = now => {
+    if (!playing) return;
+    const n = F.length, pos = ((now - t0) / 1000 * +$('#tlfps').value) % n, i = Math.floor(pos), t = $('#tween').checked ? pos - i : 0;
+    M.forEach(m => setPose(m, poseOf(F[i], m), poseOf(F[(i + 1) % n], m), t));
+    cur = i; tlmark(i < n - 1 ? i + t : i);
+    raf3 = requestAnimationFrame(step);
+  };
+  raf3 = requestAnimationFrame(step); tlrender();
+}
+$('#tlplay').onclick = tlplay;
+$('#tlprev').onclick = () => goFrame(cur - 1);
+$('#tlnext').onclick = () => goFrame(cur + 1);
+$('#tladd').onclick = () => { if (playing || !F.length) return; h3begin(); capture(); F.splice(cur + 1, 0, cloneF(F[cur])); cur++; tlrender(true); h3end(); };
+$('#tldel').onclick = () => { if (playing || F.length < 2) return; h3begin(); F.splice(cur, 1); cur = Math.min(cur, F.length - 1); showCur(); h3end(); };
+
+/* ---------- resizable bars ---------- */
+function mkSplit(h, tgt, ws, vn, ax, sign, mn, mx) {
+  h.onpointerdown = e => {
+    e.preventDefault(); h.setPointerCapture(e.pointerId);
+    const s0 = ax === 'x' ? e.clientX : e.clientY, b0 = ax === 'x' ? tgt.offsetWidth : tgt.offsetHeight;
+    h.onpointermove = ev => { const d = ((ax === 'x' ? ev.clientX : ev.clientY) - s0) * sign; ws.style.setProperty(vn, Math.max(mn, Math.min(mx, b0 + d)) + 'px'); };
+    h.onpointerup = h.onpointercancel = () => { h.onpointermove = h.onpointerup = h.onpointercancel = null; };
+  };
+  h.ondblclick = () => ws.style.removeProperty(vn);
+}
+['a3'].forEach(k => {
+  const ws = $('#' + k + 'ws');
+  mkSplit($('#' + k + 'sh'), $('#' + k + 'top'), ws, '--th', 'y', 1, 96, 260);
+  mkSplit($('#' + k + 'sl'), $('#' + k + 'left'), ws, '--lw', 'x', 1, 150, 460);
+  mkSplit($('#' + k + 'sr'), $('#' + k + 'side'), ws, '--rw', 'x', -1, 200, 560);
+  mkSplit($('#' + k + 'sb'), $('#' + k + 'bot'), ws, '--bh', 'y', -1, 64, 320);
+});
+new ResizeObserver(() => {
+  const el = $('#a3top'), thh = Math.max(30, Math.min(198, el.clientHeight - 68)), tw = Math.round(thh * TW / TH);
+  el.style.setProperty('--thh', thh + 'px'); el.style.setProperty('--tw', tw + 'px'); FW = tw + 8; if (F.length) tlmark();
+}).observe($('#a3top'));
+
+/* ---------- 3D undo and redo ---------- */
+const H3 = {u: [], r: [], pend: null, key: ''};
+const f3key = () => JSON.stringify([cur, F.map(f => M.map(m => (f.get(m) || m.init).map(t => [t.p.x, t.p.y, t.p.z, t.q.x, t.q.y, t.q.z, t.q.w, t.s.x, t.s.y, t.s.z].map(v => Math.round(v * 1e5)))))]);
+function f3snap() { capture(); return {cur, F: F.map(f => ({m: cloneF(f), th: f.th}))}; }
+function f3apply(sn) {
+  F = sn.F.map(e => { const n = cloneF(e.m); n.th = e.th; n.dirty = true; return n; });
+  cur = Math.max(0, Math.min(F.length - 1, sn.cur));
+  M.forEach(m => setPose(m, poseOf(F[cur], m))); if (aSel) a3sync(); tlrender(true); thSoon(0);
+}
+function h3begin() { if (H3.pend || playing || !F.length) return; H3.pend = f3snap(); H3.key = f3key(); }
+function h3end() {
+  if (!H3.pend) return; capture();
+  if (f3key() !== H3.key) { H3.u.push(H3.pend); if (H3.u.length > 100) H3.u.shift(); H3.r = []; }
+  H3.pend = null; h3ui();
+}
+function h3undo() { if (playing || H3.pend || !H3.u.length || !F.length) return; H3.r.push(f3snap()); f3apply(H3.u.pop()); h3ui(); }
+function h3redo() { if (playing || H3.pend || !H3.r.length || !F.length) return; H3.u.push(f3snap()); f3apply(H3.r.pop()); h3ui(); }
+function h3ui() { $('#a3undo').disabled = playing || !H3.u.length; $('#a3redo').disabled = playing || !H3.r.length; }
+$('#a3undo').onclick = h3undo; $('#a3redo').onclick = h3redo;
+document.querySelectorAll('#a3side input[type=range]').forEach(el => {
+  ['pointerdown', 'keydown'].forEach(ev => el.addEventListener(ev, h3begin));
+  ['change', 'blur', 'pointerup'].forEach(ev => el.addEventListener(ev, h3end));
+});
+
+/* ---------- texture import (models that are not OBJ or STL) ---------- */
+const isGl = ext => ext === 'glb' || ext === 'gltf';
+async function setTex(g, file, flip) {
+  const url = URL.createObjectURL(file);
+  const tex = await new Promise((ok, no) => new THREE.TextureLoader().load(url, ok, undefined, no));
+  tex.flipY = flip; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.needsUpdate = true;
+  g.traverse(o => {
+    if (!o.isMesh || o.userData.bone) return;
+    if (!o.userData.om) o.userData.om = o.material;
+    const ms = [].concat(o.userData.om).map(m => { const c = m.clone(); c.map = tex; if (c.color) c.color.set(0xffffff); c.vertexColors = false; c.needsUpdate = true; return c; });
+    o.material = Array.isArray(o.userData.om) ? ms : ms[0];
+  });
+}
+function clearTex(g) { g.traverse(o => { if (o.isMesh && o.userData.om) { o.material = o.userData.om; delete o.userData.om; } }); }
+$('#a3tex').onclick = () => { if (!aAct) return amsg('Load a model first.'); $('#a3texf').click(); };
+$('#a3texf').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !aAct) return;
+  try { await setTex(aAct.g, f, !isGl(aAct.ext)); F.forEach(x => x.dirty = true); thSoon(0); amsg('Texture put on ' + aAct.name + '.'); } catch { amsg('Could not read that picture.'); }
+};
+$('#a3texx').onclick = () => { if (!aAct) return; clearTex(aAct.g); F.forEach(x => x.dirty = true); thSoon(0); amsg('Texture removed from ' + aAct.name + '.'); };
+$('#a3add').onclick = () => $('#a3f').click();
+let scrub = false;
+const tlAt = e => { const i = Math.floor((e.clientX - $('#tlruler').getBoundingClientRect().left - FP) / (FW + FG)); if (i !== cur) goFrame(i); };
+$('#tlruler').onpointerdown = e => { if (playing) return; scrub = true; e.currentTarget.setPointerCapture(e.pointerId); tlAt(e); };
+$('#tlruler').onpointermove = e => { if (scrub) tlAt(e); };
+$('#tlruler').onpointerup = $('#tlruler').onpointercancel = () => scrub = false;
+$('#tlwrap').addEventListener('wheel', e => { if (e.deltaX || !e.deltaY) return; e.preventDefault(); e.currentTarget.scrollLeft += e.deltaY; }, {passive: false});
+addEventListener('keydown', e => {
+  if ($('#a3').hidden || $('#a3ws').hidden || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); goFrame(cur - 1); } else if (e.key === 'ArrowRight') { e.preventDefault(); goFrame(cur + 1); }
+});
+$('#a3drop').onclick = () => $('#a3f').click();
+$('#a3drop').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('#a3f').click(); };
+$('#a3f').onchange = e => { const f = fileArr(e.target.files); e.target.value = ''; if (f.length) a3load(f); };
+['x', 'y', 'z'].forEach(k => $('#a3' + k).oninput = e => { if (!aSel) return; aSel.rotation[k] = THREE.MathUtils.degToRad(+e.target.value); capture(); $('#a3' + k + 'o').textContent = e.target.value + '\u00b0'; });
+$('#a3rn').onclick = () => { if (aSel) a3rename($('#a3name'), aSel); };
+document.querySelectorAll('#a3modes button').forEach(b => b.onclick = () => {
+  const mo = b.dataset.m; if (A3) A3.tc.setMode(mo);
+  document.querySelectorAll('#a3modes button').forEach(x => x.classList.toggle('on', x === b));
+  $('#a3rot').hidden = mo !== 'rotate'; $('#a3mov').hidden = mo !== 'translate'; $('#a3scl').hidden = mo !== 'scale';
+});
+['x', 'y', 'z'].forEach(k => {
+  $('#a3m' + k).oninput = e => { if (!aSel) return; aSel.position[k] = initOf(aSel).p[k] + (+e.target.value) / 100 / wsc(aSel); capture(); $('#a3m' + k + 'o').textContent = (+e.target.value > 0 ? '+' : '') + e.target.value; };
+  $('#a3s' + k).oninput = e => {
+    if (!aSel) return; const i0 = initOf(aSel), v = +e.target.value;
+    (['x', 'y', 'z']).filter(c => c === k || $('#a3su').checked).forEach(c => { aSel.scale[c] = (i0.s[c] || 1) * v / 100; $('#a3s' + c).value = v; $('#a3s' + c + 'o').textContent = v + '%'; });
+    capture();
+  };
+});
+const a3reset = (b, t) => { b.position.copy(t.p); b.quaternion.copy(t.q); b.scale.copy(t.s); };
+$('#a3rb').onclick = () => { h3begin(); if (aSel) a3reset(aSel, aSel.userData.model.init[aSel.userData.model.bones.indexOf(aSel)]); a3sync(); h3end(); };
+$('#a3ra').onclick = () => { h3begin(); if (aAct) aAct.bones.forEach((b, i) => a3reset(b, aAct.init[i])); a3sync(); h3end(); };
+$('#a3show').onchange = () => { if (A3 && M.length) a3show($('#a3show').checked); };
+$('#a3save').onclick = () => {
+  if (!A3 || !M.length) return amsg('Load a rigged model first.');
+  a3show(false); A3.r.render(A3.sc, A3.cam); A3.r.domElement.toBlob(b => b && save(b, 'pose.png')); a3show($('#a3show').checked);
+};
+['dragover', 'drop'].forEach(n => $('#a3').addEventListener(n, e => { e.preventDefault(); if (n === 'drop' && e.dataTransfer.files.length) a3load(fileArr(e.dataTransfer.files)); }));
+</script>
+<div id="vrstart" hidden style="position:fixed;inset:0;z-index:99;background:#161618;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font:18px system-ui">
+  <h1>Meowdit VR</h1>
+  <button id="vrgo" style="font-size:28px;padding:18px 48px">Start VR</button>
+  <button id="vrload">Load a model</button>
+  <button id="vrflat">Use the flat editor</button>
+  <span id="vrnote" role="status"></span>
+</div>
+<script>
+addEventListener('load', () => {
+  if (!navigator.xr || !window.THREE) return;
+  const start = $('#vrstart'), note = t => $('#vrnote').textContent = t;
+  const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  const wp = o => o.getWorldPosition(V()), wq = o => o.getWorldQuaternion(Q());
+  let A, rig, pad, ray, cv, tex, hands = [], mode = 'rotate', menu = null, hot = [], drag = null, prev = {}, t0 = 0, last = 0, note2 = '';
+
+  function setup() {
+    if (rig) return true;
+    A = a3init(); if (!A) return false;
+    A.r.xr.enabled = true;
+    rig = new THREE.Group(); rig.position.set(0, -1, 2);
+    const floor = new THREE.GridHelper(8, 16, 0x777777, 0x444444); rig.userData.floor = floor; floor.position.y = -1;
+    const ball = c => new THREE.Mesh(new THREE.SphereGeometry(.018, 12, 8), new THREE.MeshBasicMaterial({color: c}));
+    for (let i = 0; i < 2; i++) {
+      const aim = A.r.xr.getController(i), grip = A.r.xr.getControllerGrip(i), h = {aim, grip, src: null, dot: ball(0xffaa33)};
+      aim.addEventListener('connected', e => h.src = e.data); aim.addEventListener('disconnected', () => h.src = null);
+      grip.add(h.dot); rig.add(aim, grip); hands.push(h);
+    }
+    ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(), new THREE.Vector3(0, 0, -3)]), new THREE.LineBasicMaterial({color: 0xffaa33}));
+    cv = document.createElement('canvas'); cv.width = 1024; cv.height = 768; tex = new THREE.CanvasTexture(cv);
+    pad = new THREE.Mesh(new THREE.PlaneGeometry(1, .75), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
+    pad.renderOrder = 1000; pad.visible = false;
+    return true;
+  }
+
+  /* ---------- menus ---------- */
+  function draw() {
+    const g = cv.getContext('2d'); hot = [];
+    g.fillStyle = '#1f1f23'; g.fillRect(0, 0, 1024, 768); g.textBaseline = 'middle'; g.textAlign = 'center';
+    const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = size + 'px system-ui'; g.fillText(s, x, y); };
+    const btn = (s, x, y, w, h, act, on) => { g.fillStyle = on ? '#b8651b' : '#3a3a40'; g.fillRect(x, y, w, h); text(s, x + w / 2, y + h / 2); hot.push({x, y, w, h, act}); };
+    if (menu === 'mode') {
+      text('Point and pull the trigger to choose', 512, 60);
+      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free Move']].forEach(([m, s], i) =>
+        btn(s, 62 + (i % 2) * 460, 130 + Math.floor(i / 2) * 260, 440, 230, () => mode = m, mode === m));
+      text('Free Move: touch a joint. Trigger bends, grip drags.', 512, 700);
+    } else {
+      text(F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : 'No model loaded', 512, 40, 36);
+      const first = Math.max(0, Math.min(cur - 3, F.length - 8));
+      F.slice(first, first + 8).forEach((f, i) => btn(String(first + i + 1), 20 + i * 124, 80, 114, 90, () => goFrame(first + i), first + i === cur));
+      const row = (list, y) => list.forEach(([s, act], i) => btn(s, 20 + i * 249, y, 237, 90, act));
+      row([['Previous', () => goFrame(cur - 1)], ['Next', () => goFrame(cur + 1)], ['+ Frame', () => $('#tladd').click()], ['Delete frame', () => $('#tldel').click()]], 190);
+      row([[playing ? 'Stop' : 'Play', () => { t0 = performance.now(); tlplay(); }], ['Undo', h3undo], ['Redo', h3redo], ['Reset pose', () => $('#a3ra').click()]], 295);
+      btn('Exit VR to load a model', 262, 400, 500, 80, () => A.r.xr.getSession().end());
+      ['Hold A: this menu (frames and controls)', 'Hold B or Y: Rotate, Move, Scale, Free Move', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Left stick: walk. Right stick: turn']
+        .forEach((s, i) => text(s, 512, 520 + i * 44, 28));
+    }
+    tex.needsUpdate = true;
+  }
+  function showMenu(kind) {
+    if (kind === menu) return;
+    menu = kind; pad.visible = !!kind; if (!kind) return;
+    const e = A.cam.matrixWorld.elements, head = V().setFromMatrixPosition(A.cam.matrixWorld);
+    const fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
+    pad.position.copy(head).addScaledVector(fwd, 1.1); pad.position.y -= .15; pad.lookAt(head); draw();
+  }
+
+  /* ---------- grabbing ---------- */
+  const bones = () => M.flatMap(m => m.bones);
+  function touching(p) {
+    let best = null, d = .12;
+    bones().forEach(b => { const k = wp(b).distanceTo(p); if (k < d) { d = k; best = b; } });
+    return best;
+  }
+  function pointed(rc) {
+    let best = null, d = .08;
+    bones().forEach(b => { const k = rc.ray.distanceToPoint(wp(b)); if (k < d) { d = k; best = b; } });
+    return best;
+  }
+  function caster(h) {
+    const rc = new THREE.Raycaster(); rc.ray.origin.copy(wp(h.aim)); rc.ray.direction.set(0, 0, -1).applyQuaternion(wq(h.aim)); return rc;
+  }
+  function begin(b, kind, h, button) {
+    a3pick(b); h3begin();
+    const hand = kind === 'bend' || kind === 'pull' ? h.grip : h.aim, pos = wp(b), o = wp(hand);
+    drag = {b, kind, hand, button, q0: wq(b), hq0: wq(hand).invert(), y0: o.y, s0: b.scale.clone(), dist: o.distanceTo(pos), off: pos.clone().sub(o)};
+    if (kind === 'translate') drag.off = pos.sub(caster(h).ray.at(drag.dist, V()));
+  }
+  function setWorldQ(o, q) { o.quaternion.copy(wq(o.parent).invert().multiply(q)); o.updateMatrixWorld(true); }
+  function apply(h) {
+    const d = drag, b = d.b, turn = wq(d.hand).multiply(d.hq0).multiply(d.q0);
+    const moveTo = t => b.position.copy(b.parent.worldToLocal(t));
+    if (d.kind === 'rotate') setWorldQ(b, turn);
+    else if (d.kind === 'scale') b.scale.copy(d.s0).multiplyScalar(Math.min(5, Math.max(.1, Math.exp((wp(d.hand).y - d.y0) * 3))));
+    else if (d.kind === 'translate') moveTo(caster(h).ray.at(d.dist, V()).add(d.off));
+    else {
+      const target = wp(d.hand).add(d.off), p = b.parent;
+      if (d.kind === 'bend' && p.isBone) {
+        const from = wp(b).sub(wp(p)), to = target.sub(wp(p));
+        if (from.lengthSq() > 1e-8 && to.lengthSq() > 1e-8) setWorldQ(p, Q().setFromUnitVectors(from.normalize(), to.normalize()).multiply(wq(p)));
+        setWorldQ(b, turn);
+      } else { moveTo(target); setWorldQ(b, turn); }
+    }
+    b.updateMatrixWorld(true); capture();
+  }
+  function release() { if (drag) { drag = null; h3end(); } }
+
+  /* ---------- frame loop ---------- */
+  function tick(now) {
+    const dt = Math.min(.05, (now - last) / 1000 || 0); last = now;
+    const input = {};
+    hands.forEach(h => {
+      const s = h.src; if (!s || !s.gamepad) return;
+      const b = s.gamepad.buttons, down = i => !!(b[i] && b[i].pressed);
+      input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5), x: s.gamepad.axes[2] || 0, y: s.gamepad.axes[3] || 0};
+    });
+    const R = input.right, L = input.left;
+    const want = R && R.a ? 'frames' : (R && R.b) || (L && L.b) ? 'mode' : null;
+    if (want) release();
+    showMenu(want);
+    if (R) {
+      if (ray.parent !== R.h.aim) R.h.aim.add(ray);
+      ray.visible = !!menu || mode !== 'free';
+      const hit = v => R[v] && !prev[v];
+      if (menu && hit('trigger')) {
+        const i = caster(R.h).intersectObject(pad)[0];
+        if (i) {
+          const x = i.uv.x * 1024, y = (1 - i.uv.y) * 768, z = hot.find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h);
+          if (z) { z.act(); if (A.r.xr.isPresenting) draw(); }
+        }
+      } else if (!menu && !playing && !drag) {
+        if (mode === 'free') {
+          const near = touching(wp(R.h.grip));
+          R.h.dot.material.color.set(near ? 0x55ff88 : 0xffaa33);
+          if (near && (hit('trigger') || hit('grip'))) begin(near, hit('grip') ? 'pull' : 'bend', R.h, hit('grip') ? 'grip' : 'trigger');
+        } else if (hit('trigger')) { const b = pointed(caster(R.h)); if (b) begin(b, mode, R.h, 'trigger'); }
+      }
+      if (drag) { if (R[drag.button]) apply(R.h); else release(); }
+      prev = {trigger: R.trigger, grip: R.grip};
+      if (Math.abs(R.x) < .3) rig.userData.turned = false;
+      else if (Math.abs(R.x) > .7 && !rig.userData.turned) {
+        const head = V().setFromMatrixPosition(A.cam.matrixWorld), a = -Math.sign(R.x) * Math.PI / 6, up = new THREE.Vector3(0, 1, 0);
+        rig.position.sub(head).applyAxisAngle(up, a).add(head); rig.rotateY(a); rig.userData.turned = true;
+      }
+    } else release();
+    if (L && Math.hypot(L.x, L.y) > .2) {
+      const e = A.cam.matrixWorld.elements, f = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
+      rig.position.addScaledVector(f, -L.y * dt * 1.5).addScaledVector(new THREE.Vector3(-f.z, 0, f.x), L.x * dt * 1.5);
+    }
+    if (playing) {
+      const n = F.length, pos = ((now - t0) / 1000 * +$('#tlfps').value) % n, i = Math.max(0, Math.floor(pos));
+      M.forEach(m => setPose(m, poseOf(F[i], m), poseOf(F[(i + 1) % n], m), $('#tween').checked ? pos - i : 0));
+      if (i !== cur) { cur = i; if (menu === 'frames') draw(); }
+    }
+    A.tc.visible = false;
+    A.r.render(A.sc, A.cam);
+  }
+
+  async function enter() {
+    if (!setup()) return note('The 3D tools could not load. Reload the page.');
+    try {
+      const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor']});
+      s.addEventListener('end', () => {
+        release(); if (playing) tlplay(); showMenu(null);
+        A.r.setAnimationLoop(null); A.sc.remove(rig, rig.userData.floor, pad); rig.remove(A.cam);
+        view3d(A, M.length); A.cam.scale.set(1, 1, 1); A.cam.updateProjectionMatrix(); a3show($('#a3show').checked);
+        start.hidden = false; F.forEach(f => f.dirty = true); thSoon(200);
+      });
+      await A.r.xr.setSession(s);
+      rig.add(A.cam); A.sc.add(rig, rig.userData.floor, pad);
+      start.hidden = true; a3show(true); A.r.setAnimationLoop(tick);
+    } catch (e) { note('VR did not start: ' + e.message); }
+  }
+
+  navigator.xr.isSessionSupported('immersive-vr').then(ok => {
+    if (!ok) return;
+    start.hidden = false;
+    $('#vrgo').onclick = enter;
+    $('#vrload').onclick = () => $('#a3f').click();
+    $('#vrflat').onclick = () => start.hidden = true;
+    new MutationObserver(() => note($('#a3msg').textContent)).observe($('#a3msg'), {childList: true});
+    navigator.xr.addEventListener('sessiongranted', enter);
+  });
+});
+</script>
+<script>
+(function setupPWA() {
+  const manifest = {
+    name: 'Meowdit',
+    short_name: 'Meowdit',
+    start_url: './',
+    scope: './',
+    display: 'standalone',
+    background_color: '#161618',
+    theme_color: '#161618',
+    icons: [
+      { src: './apple-touch-icon.png', sizes: '180x180', type: 'image/png', purpose: 'any' },
+      { src: './icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+    ]
+  };
+
+  const manifestLink = document.getElementById('pwa-manifest');
+  if (manifestLink) {
+    const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+    manifestLink.href = URL.createObjectURL(blob);
+  }
+
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    const swCode = `
+      const CACHE = 'meowdit-v1';
+      self.addEventListener('install', e => {
+        e.waitUntil(
+          caches.open(CACHE).then(c => c.addAll(['./', './index.html', './apple-touch-icon.png', './icon-512.png'])).catch(() => {})
+        );
+        self.skipWaiting();
+      });
+      self.addEventListener('activate', e => {
+        e.waitUntil(
+          caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))
+        );
+        self.clients.claim();
+      });
+      self.addEventListener('fetch', e => {
+        if (e.request.method !== 'GET') return;
+        e.respondWith(
+          caches.match(e.request).then(r => r || fetch(e.request).then(res => {
+            if (res && res.ok && new URL(e.request.url).origin === location.origin) {
+              const copy = res.clone();
+              caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
+            }
+            return res;
+          }).catch(() => r))
+        );
+      });
+    `;
+    const swUrl = URL.createObjectURL(new Blob([swCode], { type: 'text/javascript' }));
+    navigator.serviceWorker.register(swUrl).catch(() => {});
+  }
+
+})();
+</script>
+
+
+</body></html>
