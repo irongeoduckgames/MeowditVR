@@ -294,7 +294,7 @@ function wrap3d(obj) {
   const box = new THREE.Box3().setFromObject(obj), size = box.getSize(new THREE.Vector3()), mid = box.getCenter(new THREE.Vector3());
   obj.position.sub(mid); const g = new THREE.Group(); g.add(obj); g.scale.setScalar(2 / (Math.max(size.x, size.y, size.z) || 1)); return g;
 }
-const row3d = list => list.forEach((m, i) => m.g.position.x = (i - (list.length - 1) / 2) * 2.6);
+const row3d = list => list.forEach((m, i) => m.fixed || (m.g.position.x = (i - (list.length - 1) / 2) * 2.6));
 function view3d(S, n) { S.cam.position.set(0, 1.6 + n * .2, 3 + n * 1.3); S.ctl.target.set(0, 0, 0); S.ctl.update(); }
 function editName(el, cur, done) {
   const i = document.createElement('input'); i.type = 'text'; i.value = cur; i.className = 'ren'; i.maxLength = 60; i.setAttribute('aria-label', 'New name');
@@ -382,6 +382,18 @@ function a3remove(m) {
   if (aAct === m) { aAct = null; if (M.length) a3pick(M[0].bones[0]); else a3list(); }
   a3models(); if (!M.length) { a3ws(false); F = []; cur = 0; H3.u = []; H3.r = []; tlrender(true); } else { F.forEach(f => f.dirty = true); thSoon(); }
 }
+function a3register(obj, bones, name, ext, g) {
+    A3.sc.add(g); g.updateMatrixWorld(true);
+    const m = {ext, name, g, bones, init: bones.map(b => ({p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone()}))}, used = {};
+    bones.forEach(b => {
+      const n = nice(b.name); used[n] = (used[n] || 0) + 1; b.userData.nn = used[n] > 1 ? n + ' ' + used[n] : n; b.userData.model = m;
+      const w = new THREE.Vector3(); b.getWorldScale(w);
+      const k = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({color: 0x777777, depthTest: false, transparent: true}));
+      k.renderOrder = 999; k.userData = {bone: b, s: .03 / (w.x || 1)}; k.scale.setScalar(k.userData.s); b.userData.mk = k; b.add(k);
+    });
+    m.help = new THREE.SkeletonHelper(obj); m.help.material.depthTest = false; A3.sc.add(m.help);
+    M.push(m); return m;
+}
 async function a3load(files) {
   const A = a3init(); if (!A) return amsg('The 3D tools could not load. Check your connection and reload the page.');
   if (!files.some(isModel)) return amsg('Choose a rigged model (.glb, .gltf or .fbx). Texture pictures go in together with the model.');
@@ -390,17 +402,9 @@ async function a3load(files) {
   for (const f of files) {
     let obj; try { obj = await read3d(f, mgr); } catch { msg = 'Could not read ' + f.name + '. Try a .glb version of it.'; continue; }
     const bones = []; obj.traverse(o => { if (o.isBone) bones.push(o); });
-    if (!bones.length) { msg = f.name + ' has no rig (skeleton), so it cannot be posed.'; continue; }
-    const g = wrap3d(obj); A.sc.add(g); g.updateMatrixWorld(true);
-    const m = {ext: f.name.split('.').pop().toLowerCase(), name: f.name.replace(/\.[^.]+$/, ''), g, bones, init: bones.map(b => ({p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone()}))}, used = {};
-    bones.forEach(b => {
-      const n = nice(b.name); used[n] = (used[n] || 0) + 1; b.userData.nn = used[n] > 1 ? n + ' ' + used[n] : n; b.userData.model = m;
-      const w = new THREE.Vector3(); b.getWorldScale(w);
-      const k = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({color: 0x777777, depthTest: false, transparent: true}));
-      k.renderOrder = 999; k.userData = {bone: b, s: .03 / (w.x || 1)}; k.scale.setScalar(k.userData.s); b.userData.mk = k; b.add(k);
-    });
-    m.help = new THREE.SkeletonHelper(obj); m.help.material.depthTest = false; A.sc.add(m.help);
-    M.push(m); last = m;
+    if (!bones.length) { if (window.toMaker) { toMaker(obj); msg = f.name + ' has no rig yet. Start VR and use the maker pen (B) to rig it.'; } else msg = f.name + ' has no rig.'; continue; }
+    const m = a3register(obj, bones, f.name.replace(/\.[^.]+$/, ''), f.name.split('.').pop().toLowerCase(), wrap3d(obj));
+    last = m;
   }
   if (last) {
     a3ws(true); row3d(M); view3d(A, M.length); a3pick(last.bones[0]); a3show($('#a3show').checked);
@@ -612,7 +616,7 @@ addEventListener('load', () => {
   const start = $('#vrstart'), note = t => $('#vrnote').textContent = t;
   const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
   const wp = o => o.getWorldPosition(V()), wq = o => o.getWorldQuaternion(Q());
-  let A, rig, pad, ray, cv, tex, hands = [], mode = 'rotate', menu = null, hot = [], drag = null, prev = {}, t0 = 0, last = 0, note2 = '';
+  let stick, A, rig, pad, ray, cv, tex, hands = [], mode = 'rotate', menu = null, hot = [], drag = null, prev = {}, t0 = 0, last = 0, note2 = '';
 
   function setup() {
     if (rig) return true;
@@ -630,7 +634,107 @@ addEventListener('load', () => {
     cv = document.createElement('canvas'); cv.width = 1024; cv.height = 768; tex = new THREE.CanvasTexture(cv);
     pad = new THREE.Mesh(new THREE.PlaneGeometry(1, .75), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
     pad.renderOrder = 1000; pad.visible = false;
+    stick = new THREE.Mesh(new THREE.CylinderGeometry(.006, .014, .12, 12), new THREE.MeshBasicMaterial({color: 0xffaa33}));
+    stick.rotation.x = -Math.PI / 2; stick.position.z = -.06;
     return true;
+  }
+
+  /* ---------- maker pen ---------- */
+  const maker = new THREE.Group(), jg = new THREE.Group(), COL = ['#e5484d', '#f5a623', '#ffd93d', '#46a758', '#3e8ed0', '#8e4ec6', '#f1f1f1', '#333333'];
+  let tool = 'box', color = COL[4], joints = [], act = null, pen = null, made = 0, history = [];
+  const mat = () => new THREE.MeshStandardMaterial({color, roughness: .7});
+  const tipOf = h => h.aim.localToWorld(new THREE.Vector3(0, 0, -.12));
+  const add = o => { maker.add(o); history.push(o); return o; };
+  const drop = o => { if (o.parent) o.parent.remove(o); const i = joints.indexOf(o); if (i >= 0) joints.splice(i, 1); };
+  const nearJoint = p => joints.find(j => j.position.distanceTo(p) < .08);
+  function joint(p, parent) {
+    const j = new THREE.Mesh(new THREE.SphereGeometry(.03, 12, 8), new THREE.MeshBasicMaterial({color: 0x55ff88, depthTest: false, transparent: true}));
+    j.renderOrder = 999; j.position.copy(p); j.userData.parent = parent;
+    if (parent) { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([parent.position.clone().sub(p), new THREE.Vector3()]), new THREE.LineBasicMaterial({color: 0x55ff88, depthTest: false})); j.add(l); }
+    jg.add(j); joints.push(j); history.push(j); return j;
+  }
+  window.toMaker = obj => {
+    const g = wrap3d(obj); g.updateMatrixWorld(true);
+    g.traverse(o => { if (!o.isMesh) return; const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); geo.morphAttributes = {}; add(new THREE.Mesh(geo, o.material)); });
+    a3init().sc.add(maker, jg);
+  };
+  function penDown(h) {
+    const p = tipOf(h);
+    if (tool === 'joint') {
+      let par = nearJoint(p);
+      if (!joints.length) joint(p, null);
+      else if (par) act = {par};
+      else note2 = 'Start on a green joint and drag outwards';
+    } else if (['box', 'ball', 'cyl', 'cone'].includes(tool)) {
+      const geo = tool === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : tool === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : tool === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : new THREE.ConeGeometry(.5, 1, 20, 16);
+      const o = add(new THREE.Mesh(geo, mat())); o.position.copy(p); o.scale.setScalar(.04); act = {o, p};
+    } else if (tool === 'draw') act = {pts: [p], o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
+    else {
+      const hit = caster(h).intersectObjects(maker.children)[0]; if (!hit) return; const o = hit.object;
+      if (tool === 'paint') { o.material = mat(); }
+      else if (tool === 'delete') drop(o);
+      else if (tool === 'resize') act = {o, y: p.y, s: o.scale.clone(), c: o.geometry.boundingSphere.center.clone(), pos: o.position.clone()};
+      else { const t = tool === 'clone' ? add(o.clone()) : o; h.aim.attach(t); act = {held: t}; }
+    }
+  }
+  function penMove(h) {
+    if (!act) return; const p = tipOf(h), o = act.o;
+    if (act.p) {
+      const d = p.clone().sub(act.p), len = Math.max(.04, d.length());
+      if (tool === 'cyl' || tool === 'cone') {
+        o.position.copy(act.p).addScaledVector(d, .5); o.scale.set(.12, len, .12);
+        o.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+      } else o.scale.setScalar(len * 2);
+    } else if (act.pts && act.pts[act.pts.length - 1].distanceTo(p) > .02) {
+      act.pts.push(p); o.geometry.dispose();
+      o.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(act.pts), act.pts.length * 3, .025, 10);
+    } else if (act.s) {
+      const k = Math.min(5, Math.max(.2, Math.exp((p.y - act.y) * 3)));
+      o.scale.copy(act.s).multiplyScalar(k);
+      o.position.copy(act.c).multiply(act.s).multiplyScalar(1 - k).applyQuaternion(o.quaternion).add(act.pos);
+    }
+  }
+  function penUp(h) {
+    if (!act) return;
+    if (act.held) maker.attach(act.held);
+    if (act.pts && act.pts.length < 2) drop(act.o);
+    if (act.par && h) { const p = tipOf(h); if (p.distanceTo(act.par.position) > .06) joint(p, act.par); }
+    act = null;
+  }
+  const segDist = (p, a, b) => new THREE.Line3(a, b).closestPointToPoint(p, true, new THREE.Vector3()).distanceTo(p);
+  function finishRig() {
+    if (!maker.children.length || joints.length < 2) { note2 = 'Add a shape and at least 2 joints first'; return; }
+    const obj = new THREE.Group(), name = 'My rig ' + (++made);
+    const bones = joints.map((j, i) => { const b = new THREE.Bone(); b.name = 'Joint_' + (i + 1); return b; });
+    joints.forEach((j, i) => {
+      const k = joints.indexOf(j.userData.parent);
+      bones[i].position.copy(j.position); if (k >= 0) { bones[i].position.sub(joints[k].position); bones[k].add(bones[i]); } else obj.add(bones[i]);
+    });
+    obj.updateMatrixWorld(true);
+    const skel = new THREE.Skeleton(bones), v = new THREE.Vector3();
+    maker.updateMatrixWorld(true);
+    maker.children.forEach(o => {
+      const geo = o.geometry.clone().applyMatrix4(o.matrixWorld), pos = geo.attributes.position, si = [], sw = [];
+      for (let n = 0; n < pos.count; n++) {
+        v.fromBufferAttribute(pos, n);
+        const near = joints.map((j, i) => {
+          const kids = joints.filter(c => c.userData.parent === j);
+          return [kids.length ? Math.min(...kids.map(c => segDist(v, j.position, c.position))) : j.position.distanceTo(v), i];
+        }).sort((a, b) => a[0] - b[0]).slice(0, 2);
+        const w = near.map(e => 1 / Math.pow(e[0] + .01, 6)), sum = w[0] + w[1];
+        si.push(near[0][1], near[1][1], 0, 0); sw.push(w[0] / sum, w[1] / sum, 0, 0);
+      }
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+      const skin = m => { const c = m.clone(); c.skinning = true; return c; };
+      const mesh = new THREE.SkinnedMesh(geo, Array.isArray(o.material) ? o.material.map(skin) : skin(o.material));
+      mesh.frustumCulled = false; obj.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skel);
+    });
+    const g = new THREE.Group(); g.add(obj);
+    const m = a3register(obj, bones, name, 'maker', g); m.fixed = true;
+    [maker, jg].forEach(x => { while (x.children.length) x.remove(x.children[0]); }); joints = []; history = [];
+    a3ws(true); a3pick(bones[0]); a3show(true);
+    if (!F.length) { F = [snap()]; cur = 0; } else { capture(); F.forEach(f => f.dirty = true); }
+    tlrender(true); mode = 'pose'; note2 = '';
   }
 
   /* ---------- menus ---------- */
@@ -639,11 +743,20 @@ addEventListener('load', () => {
     g.fillStyle = '#1f1f23'; g.fillRect(0, 0, 1024, 768); g.textBaseline = 'middle'; g.textAlign = 'center';
     const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = size + 'px system-ui'; g.fillText(s, x, y); };
     const btn = (s, x, y, w, h, act, on) => { g.fillStyle = on ? '#b8651b' : '#3a3a40'; g.fillRect(x, y, w, h); text(s, x + w / 2, y + h / 2); hot.push({x, y, w, h, act}); };
-    if (menu === 'mode') {
+    if (menu === 'maker') {
+      text(note2 || 'Maker pen: pick a tool and a colour', 512, 45, 34);
+      [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint']].forEach(([t, s], i) =>
+        btn(s, 20 + (i % 4) * 249, 90 + Math.floor(i / 4) * 105, 237, 92, () => { tool = t; mode = 'pen'; note2 = ''; }, mode === 'pen' && tool === t));
+      btn('Finish rig', 767, 300, 237, 92, finishRig);
+      COL.forEach((c, i) => { const x = 20 + i * 124; btn('', x, 430, 114, 90, () => color = c); g.fillStyle = c; g.fillRect(x + 8, 438, 98, 74); if (c === color) text('✓', x + 57, 475, 60); });
+      btn('Undo last', 20, 545, 486, 90, () => { const o = history.pop(); if (o) drop(o); });
+      btn('Clear joints', 518, 545, 486, 90, () => { joints.slice().forEach(drop); });
+      text('Rig: build shapes, add joints inside them, then Finish rig', 512, 700);
+    } else if (menu === 'mode') {
       text('Point and pull the trigger to choose', 512, 60);
-      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free Move']].forEach(([m, s], i) =>
-        btn(s, 62 + (i % 2) * 460, 130 + Math.floor(i / 2) * 260, 440, 230, () => mode = m, mode === m));
-      text('Free Move: touch a joint. Trigger bends, grip drags.', 512, 700);
+      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free Move'], ['pose', 'Pose']].forEach(([m, s], i) =>
+        btn(s, 62 + (i % 2) * 460, 110 + Math.floor(i / 2) * 190, 440, 170, () => mode = m, mode === m));
+      text('Pose: hold trigger on a joint and move. No stretching.', 512, 700);
     } else {
       text(F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : 'No model loaded', 512, 40, 36);
       const first = Math.max(0, Math.min(cur - 3, F.length - 8));
@@ -652,7 +765,7 @@ addEventListener('load', () => {
       row([['Previous', () => goFrame(cur - 1)], ['Next', () => goFrame(cur + 1)], ['+ Frame', () => $('#tladd').click()], ['Delete frame', () => $('#tldel').click()]], 190);
       row([[playing ? 'Stop' : 'Play', () => { t0 = performance.now(); tlplay(); }], ['Undo', h3undo], ['Redo', h3redo], ['Reset pose', () => $('#a3ra').click()]], 295);
       btn('Exit VR to load a model', 262, 400, 500, 80, () => A.r.xr.getSession().end());
-      ['Hold A: this menu (frames and controls)', 'Hold B or Y: Rotate, Move, Scale, Free Move', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Left stick: walk. Right stick: turn']
+      ['Hold A: this menu (frames and controls)', 'Hold B: maker pen. Hold Y: Rotate, Move, Scale, Free Move, Pose', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Left stick: walk. Right stick: turn']
         .forEach((s, i) => text(s, 512, 520 + i * 44, 28));
     }
     tex.needsUpdate = true;
@@ -682,15 +795,26 @@ addEventListener('load', () => {
   }
   function begin(b, kind, h, button) {
     a3pick(b); h3begin();
-    const hand = kind === 'bend' || kind === 'pull' ? h.grip : h.aim, pos = wp(b), o = wp(hand);
+    const hand = ['bend', 'pull', 'pose'].includes(kind) ? h.grip : h.aim, pos = wp(b), o = wp(hand);
     drag = {b, kind, hand, button, q0: wq(b), hq0: wq(hand).invert(), y0: o.y, s0: b.scale.clone(), dist: o.distanceTo(pos), off: pos.clone().sub(o)};
-    if (kind === 'translate') drag.off = pos.sub(caster(h).ray.at(drag.dist, V()));
+    if (kind === 'translate' || kind === 'aimpose') drag.off = pos.sub(caster(h).ray.at(drag.dist, V()));
   }
   function setWorldQ(o, q) { o.quaternion.copy(wq(o.parent).invert().multiply(q)); o.updateMatrixWorld(true); }
   function apply(h) {
     const d = drag, b = d.b, turn = wq(d.hand).multiply(d.hq0).multiply(d.q0);
     const moveTo = t => b.position.copy(b.parent.worldToLocal(t));
-    if (d.kind === 'rotate') setWorldQ(b, turn);
+    if (d.kind === 'pose' || d.kind === 'aimpose') {
+      const target = d.kind === 'pose' ? wp(d.hand).add(d.off) : caster(h).ray.at(d.dist, V()).add(d.off);
+      // turn up to two parent joints toward the target; bone lengths never change
+      const chain = []; let p = b.parent;
+      while (p && p.isBone && p.parent.isBone && chain.length < 2) { chain.push(p); p = p.parent; }
+      if (!chain.length && b.parent.isBone) chain.push(b.parent);
+      if (!chain.length) moveTo(target);
+      for (let n = 0; n < 8; n++) chain.forEach(j => {
+        const from = wp(b).sub(wp(j)), to = target.clone().sub(wp(j));
+        if (from.lengthSq() > 1e-8 && to.lengthSq() > 1e-8) setWorldQ(j, Q().setFromUnitVectors(from.normalize(), to.normalize()).multiply(wq(j)));
+      });
+    } else if (d.kind === 'rotate') setWorldQ(b, turn);
     else if (d.kind === 'scale') b.scale.copy(d.s0).multiplyScalar(Math.min(5, Math.max(.1, Math.exp((wp(d.hand).y - d.y0) * 3))));
     else if (d.kind === 'translate') moveTo(caster(h).ray.at(d.dist, V()).add(d.off));
     else {
@@ -715,10 +839,12 @@ addEventListener('load', () => {
       input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5), x: s.gamepad.axes[2] || 0, y: s.gamepad.axes[3] || 0};
     });
     const R = input.right, L = input.left;
-    const want = R && R.a ? 'frames' : (R && R.b) || (L && L.b) ? 'mode' : null;
-    if (want) release();
+    const want = R && R.a ? 'frames' : R && R.b ? 'maker' : L && L.b ? 'mode' : null;
+    if (want) { release(); penUp(); }
     showMenu(want);
+    stick.visible = mode === 'pen';
     if (R) {
+      if (stick.parent !== R.h.aim) R.h.aim.add(stick);
       if (ray.parent !== R.h.aim) R.h.aim.add(ray);
       ray.visible = !!menu || mode !== 'free';
       const hit = v => R[v] && !prev[v];
@@ -728,8 +854,15 @@ addEventListener('load', () => {
           const x = i.uv.x * 1024, y = (1 - i.uv.y) * 768, z = hot.find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h);
           if (z) { z.act(); if (A.r.xr.isPresenting) draw(); }
         }
+      } else if (!menu && mode === 'pen') {
+        if (hit('trigger')) penDown(R.h);
+        if (R.trigger) penMove(R.h); else penUp(R.h);
       } else if (!menu && !playing && !drag) {
-        if (mode === 'free') {
+        if (mode === 'pose') {
+          const near = touching(wp(R.h.grip));
+          R.h.dot.material.color.set(near ? 0x55ff88 : 0xffaa33);
+          if (hit('trigger')) { const b = near || pointed(caster(R.h)); if (b) begin(b, near ? 'pose' : 'aimpose', R.h, 'trigger'); }
+        } else if (mode === 'free') {
           const near = touching(wp(R.h.grip));
           R.h.dot.material.color.set(near ? 0x55ff88 : 0xffaa33);
           if (near && (hit('trigger') || hit('grip'))) begin(near, hit('grip') ? 'pull' : 'bend', R.h, hit('grip') ? 'grip' : 'trigger');
@@ -761,13 +894,13 @@ addEventListener('load', () => {
     try {
       const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor']});
       s.addEventListener('end', () => {
-        release(); if (playing) tlplay(); showMenu(null);
+        release(); penUp(); if (playing) tlplay(); showMenu(null);
         A.r.setAnimationLoop(null); A.sc.remove(rig, rig.userData.floor, pad); rig.remove(A.cam);
         view3d(A, M.length); A.cam.scale.set(1, 1, 1); A.cam.updateProjectionMatrix(); a3show($('#a3show').checked);
         start.hidden = false; F.forEach(f => f.dirty = true); thSoon(200);
       });
       await A.r.xr.setSession(s);
-      rig.add(A.cam); A.sc.add(rig, rig.userData.floor, pad);
+      rig.add(A.cam); A.sc.add(maker, jg); A.sc.add(rig, rig.userData.floor, pad);
       start.hidden = true; a3show(true); A.r.setAnimationLoop(tick);
     } catch (e) { note('VR did not start: ' + e.message); }
   }
