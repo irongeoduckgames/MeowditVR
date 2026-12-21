@@ -621,6 +621,42 @@ $('#a3save').onclick = () => {
 </div>
 <style>#tabs,#a3,#cat{display:none!important}body{background:#161618}</style>
 <script>
+/* ---------- building materials ---------- */
+const MATS = ['plastic', 'matte', 'blank', 'neon', 'metal', 'chrome', 'glass', 'wood', 'stone'], matCache = {};
+function matTex(kind) {
+  if (matCache[kind]) return matCache[kind];
+  const paint = (size, fn) => { const c = document.createElement('canvas'); c.width = c.height = size; fn(c.getContext('2d')); return c; };
+  if (kind === 'env') {
+    const face = (a, b) => paint(32, g => { const f = g.createLinearGradient(0, 0, 0, 32); f.addColorStop(0, a); f.addColorStop(1, b); g.fillStyle = f; g.fillRect(0, 0, 32, 32); });
+    const side = face('#ffffff', '#333844'), t = new THREE.CubeTexture([side, side, face('#ffffff', '#cfd8ff'), face('#3a332c', '#15120f'), side, side]);
+    t.needsUpdate = true; return matCache.env = t;
+  }
+  const t = new THREE.CanvasTexture(paint(128, g => {
+    g.fillStyle = '#ddd'; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < (kind === 'wood' ? 45 : 900); i++) {
+      const v = 120 + Math.random() * 130 | 0; g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+      if (kind === 'wood') g.fillRect(0, Math.random() * 128, 128, 1 + Math.random() * 3); else g.fillRect(Math.random() * 128, Math.random() * 128, 4, 4);
+    }
+  }));
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; return matCache[kind] = t;
+}
+function makeMat(kind, color) {
+  const k = MATS.includes(kind) ? kind : 'plastic', S = THREE.MeshStandardMaterial;
+  const m = k === 'blank' || k === 'neon' ? new THREE.MeshBasicMaterial({color}) : k === 'matte' ? new THREE.MeshLambertMaterial({color})
+    : k === 'metal' || k === 'chrome' ? new S({color, metalness: k === 'metal' ? .8 : 1, roughness: k === 'metal' ? .4 : .05, envMap: matTex('env')})
+    : k === 'glass' ? new S({color, transparent: true, opacity: .35, roughness: .05, metalness: .3, envMap: matTex('env'), depthWrite: false})
+    : k === 'wood' || k === 'stone' ? new S({color, roughness: .9, map: matTex(k)}) : new S({color, roughness: .45});
+  m.userData.m = k; return m;
+}
+// neon pieces get a soft glow around them
+function addHalo(o) {
+  o.children.filter(c => c.userData.halo).forEach(c => o.remove(c));
+  if (o.material.userData.m !== 'neon') return;
+  const h = new THREE.Mesh(o.geometry, new THREE.MeshBasicMaterial({color: o.material.color, transparent: true, opacity: .25, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false}));
+  h.userData.halo = true; h.scale.setScalar(1.18); h.onBeforeRender = () => h.geometry = o.geometry; o.add(h);
+}
+function setMat(o, kind, color) { o.material = makeMat(kind, color); addHalo(o); }
+
 /* ---------- rebuild a rig made with the maker pen ---------- */
 function buildRig(rec, name) {
   const A = a3init(), obj = new THREE.Group();
@@ -647,7 +683,7 @@ function buildRig(rec, name) {
       si.push(near[0][1], near[1][1], 0, 0); sw.push(w[0] / sum, w[1] / sum, 0, 0);
     }
     geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-    const mats = pc.colors.map(c => new THREE.MeshStandardMaterial({color: c, roughness: .7, skinning: true}));
+    const mats = pc.colors.map((c, i) => { const x = makeMat(pc.mats && pc.mats[i], c); x.skinning = true; return x; });
     const mesh = new THREE.SkinnedMesh(geo, mats.length > 1 ? mats : mats[0]);
     mesh.frustumCulled = false; obj.add(mesh); mesh.updateMatrixWorld(true); mesh.bind(skel);
   });
@@ -684,7 +720,7 @@ let me = null, cloud;
     $('#acform').hidden = !!me; $('#acme').hidden = !me;
     $('#acin').textContent = me ? 'Account' : 'Sign up / Log in'; $('#acwho').hidden = !me; $('#acwho').textContent = me ? me.name : '';
   }
-  async function profile() { const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; if (p.avatar) try { localStorage.setItem('meowdit-avatar', p.avatar); dispatchEvent(new Event('meowdit-avatar')); } catch {} } show(); }
+  async function profile() { await cloud.checkAdmin(); const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; card().then(() => p.avatar && rtdb('public/' + me.uid, 'PATCH', {av: p.avatar})).catch(() => {}); if (p.avatar) try { localStorage.setItem('meowdit-avatar', p.avatar); dispatchEvent(new Event('meowdit-avatar')); } catch {} } show(); }
   async function auth(create) {
     if (!ready) return msg('Online accounts are not set up yet.');
     const name = $('#acu').value.trim(), password = $('#acp').value;
@@ -699,13 +735,49 @@ let me = null, cloud;
     if (m.files) return {files: await Promise.all(m.files.map(async f => ({name: f.name, b: b64(new Uint8Array(await f.arrayBuffer()))})))};
     return null;
   }
+  const root = path => FIREBASE.databaseURL.replace(/\/$/, '') + '/' + path + '.json';
+  async function rtdb(path, method = 'GET', body, query = '') {
+    if (!me || !me.uid) throw new Error('Log in before entering VR');
+    if (Date.now() > me.until) await renew();
+    const r = await fetch(root(path) + '?auth=' + me.token + query, {method, body: body === undefined ? undefined : JSON.stringify(body)});
+    if (!r.ok) throw new Error('Refused. Publish the new database rules.');
+    return r.json();
+  }
+  const card = () => rtdb('public/' + me.uid, 'PATCH', {name: me.name, lname: me.name.toLowerCase(), pic: me.pic || ''});
   cloud = {
+    share: card,
+    async search(q) { const e = v => encodeURIComponent(JSON.stringify(v)); const r = await rtdb('public', 'GET', undefined, '&orderBy=' + e('lname') + '&startAt=' + e(q) + '&endAt=' + e(q + '\uf8ff') + '&limitToFirst=9'); return Object.entries(r || {}).map(([uid, x]) => ({uid, name: x.name})); },
+    person: uid => rtdb('public/' + encodeURIComponent(uid)),
+    async social() { const [friends, blocks, by] = await Promise.all([db('friends'), db('blocks'), rtdb('blockedBy/' + me.uid)]); return {friends: friends || {}, blocks: blocks || {}, by: by || {}}; },
+    friend: (uid, name, on) => db('friends/' + encodeURIComponent(uid), on ? 'PUT' : 'DELETE', on ? String(name).slice(0, 20) : undefined),
+    async block(uid, name, on) {
+      const id = encodeURIComponent(uid);
+      await rtdb('blockedBy/' + id + '/' + me.uid, on ? 'PUT' : 'DELETE', on ? true : undefined);
+      await db('blocks/' + id, on ? 'PUT' : 'DELETE', on ? String(name).slice(0, 20) : undefined);
+      if (on) await db('friends/' + id, 'DELETE');
+    },
+    async publish(item, pic) {
+      const data = await db('data/' + item.id); if (!data) throw new Error('That save is empty');
+      await card(); await rtdb('pubdata/' + me.uid + '/' + item.id, 'PUT', data);
+      await rtdb('published/' + me.uid + '/' + item.id, 'PUT', {name: String(item.name || item.rig).slice(0, 24), pic, at: Date.now()});
+    },
+    async unpublish(id) { await rtdb('published/' + me.uid + '/' + id, 'DELETE'); await rtdb('pubdata/' + me.uid + '/' + id, 'DELETE'); },
+    async published(uid) { return await rtdb('published/' + encodeURIComponent(uid)) || {}; },
+    async checkAdmin() { const r = await fetch(root('admins/' + me.uid) + '?auth=' + me.token); me.admin = r.ok && await r.json() === true; },
+    async kick(room, id) {
+      if (Date.now() > me.until) await renew();
+      const url = root('kicks/' + room + '/' + encodeURIComponent(id)) + '?auth=' + me.token;
+      const r = await fetch(url, {method: 'PUT', body: JSON.stringify({'.sv': 'timestamp'})});
+      if (!r.ok) throw new Error('Kick refused. Check the database rules.');
+      setTimeout(() => fetch(url, {method: 'DELETE'}).catch(() => {}), 15000);
+    },
+    async kicks(room) { const r = await fetch(root('kicks/' + room), {cache: 'no-store'}); return r.ok ? await r.json() || {} : {}; },
     encode: async m => { const x = await rigData(m); return x && pack(x); },
     decode: s => { const x = unpack(s); if (x.files) x.files = x.files.map(f => new File([unb64(f.b)], f.name)); return x; },
-    putAvatar: look => db('profile', 'PATCH', {avatar: JSON.stringify(look)}),
+    putAvatar: async look => { await db('profile', 'PATCH', {avatar: JSON.stringify(look)}); await rtdb('public/' + me.uid, 'PATCH', {av: JSON.stringify(look)}); await card(); },
     async list() { const all = await db('index') || {}; return Object.entries(all).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at); },
     rename: (id, name) => db('index/' + id, 'PATCH', {name}),
-    async remove(id) { await db('index/' + id, 'DELETE'); await db('data/' + id, 'DELETE'); },
+    async remove(id) { await cloud.unpublish(id).catch(() => {}); await db('index/' + id, 'DELETE'); await db('data/' + id, 'DELETE'); },
     async save(kind) {
       if (!me) throw new Error('Log in before entering VR');
       if (!aAct) throw new Error('Load or build a rig first');
@@ -726,7 +798,7 @@ let me = null, cloud;
       return 'Saved ' + m.name;
     },
     async load(item) {
-      const data = await db('data/' + item.id);
+      const data = item.owner ? await rtdb('pubdata/' + encodeURIComponent(item.owner) + '/' + encodeURIComponent(item.id)) : await db('data/' + item.id);
       if (!data) throw new Error('That save is empty');
       const x = unpack(data);
       if (item.kind === 'rig') {
@@ -762,7 +834,7 @@ let me = null, cloud;
     const f = $('#acpic').files[0]; if (!f || !me) return;
     const img = await createImageBitmap(f), c = document.createElement('canvas'), k = Math.min(img.width, img.height); c.width = c.height = 96;
     c.getContext('2d').drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, 96, 96);
-    me.pic = c.toDataURL('image/jpeg', .8); await db('profile', 'PATCH', {name: me.name, pic: me.pic}); msg('Picture saved.');
+    me.pic = c.toDataURL('image/jpeg', .8); await db('profile', 'PATCH', {name: me.name, pic: me.pic}); card().catch(() => {}); msg('Picture saved.');
   });
   let token; try { token = localStorage.getItem('meowdit-token'); } catch {}
   if (token && ready) { me = {name: 'Player', pic: '', refresh: token}; renew().then(profile).catch(() => { me = null; show(); }); }
@@ -811,9 +883,9 @@ addEventListener('load', () => {
   /* ---------- maker pen ---------- */
   const maker = new THREE.Group(), jg = new THREE.Group(), COL = [];
   let tool = 'box', color = '#4197d9', joints = [], act = null, pen = null, made = 0, history = [];
-  const mat = () => new THREE.MeshStandardMaterial({color, roughness: .7});
+  const mat = () => makeMat(matKind, color);
   const tipOf = h => h.aim.localToWorld(new THREE.Vector3(0, 0, -.12));
-  const add = o => { maker.add(o); history.push(o); return o; };
+  const add = o => { maker.add(o); history.push(o); if (o.material.userData) addHalo(o); return o; };
   const drop = o => { if (o.parent) o.parent.remove(o); const i = joints.indexOf(o); if (i >= 0) joints.splice(i, 1); };
   const nearJoint = p => joints.find(j => j.position.distanceTo(p) < .08 * S());
   function joint(p, parent) {
@@ -846,7 +918,7 @@ addEventListener('load', () => {
     else {
       const hit = caster(h).intersectObjects([...mine(), ...props.children.filter(o => !o.userData.owner && props.visible)], false)[0]; if (!hit) return; const o = hit.object;
       const u = o.userData, isProp = o.parent === props;
-      if (tool === 'paint') { if (isProp) { o.material.color.set(color); if (u.light) u.light.color.set(color); } else o.material = mat(); }
+      if (tool === 'paint') { if (isProp) { o.material.color.set(color); if (u.light) u.light.color.set(color); } else setMat(o, matKind, color); }
       else if (tool === 'delete') drop(o);
       else if (tool === 'stretch') {
         if (isProp) return; o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, size = bb.getSize(V()), rel = o.worldToLocal(hit.point.clone()).sub(bb.getCenter(V()));
@@ -895,7 +967,7 @@ addEventListener('load', () => {
     const rec = {joints: joints.map(j => ({p: j.position.toArray(), parent: joints.indexOf(j.userData.parent)})), pieces: mine().map(o => {
       const geo = o.geometry.clone().applyMatrix4(o.matrixWorld), attr = {};
       ['position', 'normal'].forEach(k => { const at = geo.attributes[k]; if (at) attr[k] = {array: new Float32Array(at.array), size: at.itemSize}; });
-      return {attr, index: geo.index && new Uint32Array(geo.index.array), groups: geo.groups, colors: [].concat(o.material).map(c => '#' + c.color.getHexString())};
+      return {attr, index: geo.index && new Uint32Array(geo.index.array), groups: geo.groups, colors: [].concat(o.material).map(c => '#' + c.color.getHexString()), mats: [].concat(o.material).map(c => c.userData.m || 'plastic')};
     })};
     const m = buildRig(rec, 'My rig ' + (++made)), bones = m.bones;
     mine().forEach(o => maker.remove(o)); [...jg.children].forEach(o => jg.remove(o)); joints = []; history = [];
@@ -962,18 +1034,17 @@ addEventListener('load', () => {
   function pack(o) {
     const u = o.userData;
     if (!u.type && (!SHAPES.includes(u.kind) || (['tube', 'blob', 'mesh'].includes(u.kind) && !u.pts))) return null; // imported meshes stay local
-    return {t: 'obj', owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
+    return {t: 'obj', m: o.material.userData.m, owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
   }
   function unpack(d) {
     if (held(d.id)) return;
     let o = find(d.id);
     if (!o) {
       if (d.type) { if (!['cam', 'spot', 'bulb'].includes(d.type)) return; o = makeProp(d.type, d.color, d.size); history.pop(); }
-      else { if (!SHAPES.includes(d.kind)) return; o = new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), new THREE.MeshStandardMaterial({roughness: .7})); Object.assign(o.userData, {kind: d.kind, pts: d.pts, r: d.r}); maker.add(o); }
+      else { if (!SHAPES.includes(d.kind)) return; o = new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), makeMat(d.m, d.color)); Object.assign(o.userData, {kind: d.kind, pts: d.pts, r: d.r}); maker.add(o); }
       o.userData.nid = d.id; if (peer && d.owner !== peer.id) o.userData.owner = d.owner;
     } else if (d.kind === 'tube' || d.kind === 'blob') { o.geometry.dispose(); o.geometry = makeGeo(d.kind, d.pts, d.r); Object.assign(o.userData, {pts: d.pts, r: d.r}); }
-    if (!d.type) o.material = o.material.clone();
-    o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
+    if (!d.type) setMat(o, d.m, d.color); else o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
     o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.fromArray(d.s);
   }
   // send only what changed since last time
@@ -1003,17 +1074,17 @@ addEventListener('load', () => {
     const look = clean(d.av); dress(a.head, look, 'head'); dress(a.left, look, 'left'); dress(a.right, look, 'right');
     if (a.tag) crowd.remove(a.tag); a.tag = card(d); crowd.add(a.tag);
   }
-  const whoAmI = () => ({t: 'who', id: peer.id, name: me ? me.name : 'Guest', pic: me ? me.pic : '', av});
+  const whoAmI = () => ({t: 'who', id: peer.id, name: me ? me.name : 'Guest', pic: me ? me.pic : '', uid: me && me.uid || '', av});
   function avatar(id) {
     let a = others.get(id); if (a) return a;
     a = {head: new THREE.Mesh(new THREE.SphereGeometry(.13, 32, 20), new THREE.MeshStandardMaterial({color: 0xffffff})), left: makeHand(true), right: makeHand(false)};
     crowd.add(a.head, a.left, a.right); a.head.userData.skinPart = true; others.set(id, a); wear(id); return a;
   }
-  function gone(id) { dropOwned(id); const a = others.get(id); if (a) crowd.remove(a.head, a.left, a.right, ...(a.tag ? [a.tag] : [])); others.delete(id); }
+  function gone(id) { dropOwned(id); const a = others.get(id); if (a) crowd.remove(a.head, a.left, a.right, ...(a.ring ? [a.ring] : []), ...(a.tag ? [a.tag] : [])); others.delete(id); }
   const place = (o, d) => { o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.setScalar(d.k); };
   function receive(d, c) {
     if (!d || typeof d !== 'object') return;
-    if (isHost) { if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; 
+    if (isHost) { if (['kicked', 'full', 'roster', 'bye'].includes(d.t)) return; if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; 
       const obj = (d.t === 'obj' || d.t === 'del') && find(d.id), rig = d.t.startsWith('rig') && theirs.get(d.id);
       if ((obj && obj.userData.owner !== c.peer) || (rig && rig.owner !== c.peer)) return;
       if (d.t === 'obj' || d.t === 'rig') d.owner = c.peer;
@@ -1033,6 +1104,7 @@ addEventListener('load', () => {
     else if (d.t === 'bye') gone(d.id);
     else if (d.t === 'roster') roster = d.ids;
     else if (d.t === 'pong') ping = Math.round(performance.now() - d.at);
+    else if (d.t === 'kicked') kickedOut();
     else if (d.t === 'full') { leave(); status = 'Room is full (5 players)'; }
   }
   function leave() {
@@ -1071,7 +1143,21 @@ addEventListener('load', () => {
       setTimeout(() => { if (g === peer && !room) { leave(); status = 'Timed out. Try again.'; } }, 12000);
     });
   }
+  let polled = 0, sureKick = '', kickNote = '';
+  const banned = {};
+  function kickedOut() { banned[room] = Date.now() + 300000; leave(); go('code'); status = 'You were kicked by an admin'; }
+  function checkKicks(now) {
+    if (!room || now - polled < 3000) return; polled = now;
+    const code = room, p = peer;
+    cloud.kicks(code).then(list => {
+      if (p !== peer || room !== code) return;
+      const fresh = id => Math.abs(Date.now() - list[id]) < 60000;
+      if (fresh(p.id)) return kickedOut();
+      if (isHost) links.filter(c => fresh(c.peer)).forEach(c => { c.send({t: 'kicked'}); setTimeout(() => c.close(), 500); });
+    }).catch(() => {});
+  }
   function netTick(now, input) {
+    checkKicks(now);
     if ((menu === 'code' || (menu === 'maker' && page === 3)) && now - redraw > 500) { redraw = now; draw(); }
     if (!room || now - sent < 66) return; sent = now;
     const pose = (o, k) => ({p: o.getWorldPosition(V()).toArray(), q: o.getWorldQuaternion(Q()).toArray(), k});
@@ -1081,12 +1167,13 @@ addEventListener('load', () => {
     // introduce yourself again whenever who is in the room changes
     const here = (isHost ? links.map(c => c.peer) : roster).join();
     if (here && here !== told) { told = here; send(whoAmI()); if (isHost) cards.forEach(d => send(d)); }
-    if (now - slow > 200) { slow = now; syncScene(); if (isHost) send({t: 'roster', ids: [peer.id, ...links.map(c => c.peer)]}); else send({t: 'ping', at: performance.now()}); }
+    if (now - socialAt > 20000) { socialAt = now; refreshSocial(); }
+    if (now - slow > 200) { slow = now; applyHidden(); syncScene(); if (isHost) send({t: 'roster', ids: [peer.id, ...links.map(c => c.peer)]}); else send({t: 'ping', at: performance.now()}); }
   }
   function drawRoom(btn, text) {
     text(typed.padEnd(4, '_').split('').join(' '), 220, 120, 60);
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Clear', '0', 'Join'].forEach((k, i) => btn(k, 40 + (i % 3) * 125, 175 + Math.floor(i / 3) * 105, 112, 92, () => {
-      if (k === 'Clear') typed = ''; else if (k === 'Join') { if (typed.length === 4) join(typed); else status = 'The code needs 4 digits'; } else if (typed.length < 4) typed += k;
+      if (k === 'Clear') typed = ''; else if (k === 'Join') { if (banned[typed] > Date.now()) status = 'You were kicked from that room. Try again later.'; else if (typed.length === 4) join(typed); else status = 'The code needs 4 digits'; } else if (typed.length < 4) typed += k;
     }));
     const n = !room ? 0 : isHost ? links.length + 1 : roster.length, secs = room ? Math.floor((Date.now() - since) / 1000) : 0;
     const rows = room ? ['Room ' + room, 'Players: ' + n + ' of ' + MAX, 'You are ' + (isHost ? 'the host' : 'a guest'), isHost ? 'Ping: you are hosting' : 'Ping: ' + ping + ' ms',
@@ -1114,7 +1201,7 @@ addEventListener('load', () => {
     if (root.userData.acc) root.remove(root.userData.acc);
     const g = root.userData.acc = new THREE.Group(); root.add(g);
     look.acc.filter(a => a.on === where).forEach(a => {
-      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), new THREE.MeshStandardMaterial({color: a.c, roughness: .6}));
+      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
       o.scale.fromArray(a.s).clampScalar(.005, 1.5); o.position.fromArray(a.p).clampLength(0, 1); o.quaternion.fromArray(a.q); g.add(o);
     });
   }
@@ -1142,7 +1229,7 @@ addEventListener('load', () => {
     Object.values(d).slice(2).forEach(g => g.scale.setScalar(1.6));
     d.head.scale.setScalar(1.6); pad.add(d.all); return d;
   }
-  function go(to) { exitStudio(); screen = to; if (to === 'avatar') { if (!dummy) dummy = makeDummy(); wearMine(); } }
+  function go(to) { exitStudio(); viewing = null; screen = to; if (to === 'avatar') { if (!dummy) dummy = makeDummy(); wearMine(); } }
   function picker(g, x, y, now, use) {
     const [r, gr, b] = [1, 3, 5].map(i => parseInt(now.slice(i, i + 2), 16) / 255), v = Math.max(r, gr, b), d = v - Math.min(r, gr, b);
     const h = !d ? 0 : ((v === r ? (gr - b) / d : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4) / 6 + 1) % 1, sat = v ? d / v : 0;
@@ -1154,12 +1241,15 @@ addEventListener('load', () => {
   }
   function drawScreen(g, btn, text) {
     const sw = (c, x, y, act) => { btn('', x, y, 100, 80, act); g.fillStyle = c; g.fillRect(x + 8, y + 8, 84, 64); };
-    if (menu === 'main') {
+    if (menu === 'settings') drawSettings(btn, text);
+    else if (menu === 'people') { if (viewing) drawViewing(g, btn, text); else drawPeople(g, btn, text); }
+    else if (menu === 'main') {
       text('Meowdit', 512, 60, 70); text('Pick your colour', 512, 130);
       picker(g, 336, 155, av.head, c => { av.head = av.hands = c; keep(); });
       g.fillStyle = av.head; g.fillRect(720, 265, 110, 80);
       btn('Single player', 62, 475, 440, 135, () => { leave(); go(null); }); btn('Multiplayer', 522, 475, 440, 135, () => { leave(); go('code'); });
-      btn('Profile', 292, 630, 440, 110, () => { ptab = 'profile'; editing = null; go('avatar'); });
+      btn('Profile', 62, 630, 290, 110, () => { ptab = 'profile'; editing = null; go('avatar'); });
+      btn('People', 367, 630, 290, 110, () => { viewing = null; peopleNote = ''; refreshSocial(); go('people'); }); btn('Settings', 672, 630, 290, 110, () => go('settings'));
     } else if (menu === 'code') {
       drawRoom(btn, text); btn('Back', 560, 610, 300, 60, () => { leave(); go('main'); });
     } else {
@@ -1251,7 +1341,7 @@ addEventListener('load', () => {
     ['head', 'left', 'right'].forEach(k => dress(d[k], {...av, acc: []}, k)); d.all.updateMatrixWorld(true);
     stash.forEach(o => maker.remove(o)); history = []; props.visible = jg.visible = false;
     av.acc.forEach(a => {
-      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), new THREE.MeshStandardMaterial({color: a.c, roughness: .7}));
+      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
       Object.assign(o.userData, {kind: a.k, pts: a.pts, r: a.r});
       new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(d[a.on].matrixWorld).decompose(o.position, o.quaternion, o.scale);
       maker.add(o);
@@ -1264,7 +1354,7 @@ addEventListener('load', () => {
     av.acc = maker.children.filter(o => SHAPES.includes(o.userData.kind)).map(o => {
       const at = wp(o), on = ['head', 'left', 'right'].sort((a, b) => wp(d[a]).distanceTo(at) - wp(d[b]).distanceTo(at))[0];
       const p = V(), q = Q(), s = V(); new THREE.Matrix4().copy(d[on].matrixWorld).invert().multiply(o.matrixWorld).decompose(p, q, s);
-      return {on, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r};
+      return {on, m: o.material.userData.m, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r};
     }).slice(0, 40);
     A.sc.remove(d.all); [...maker.children].forEach(o => maker.remove(o)); stash.forEach(o => maker.add(o));
     history = old; props.visible = jg.visible = true; studio = null; note2 = ''; mode = 'rotate'; keep();
@@ -1296,6 +1386,7 @@ addEventListener('load', () => {
     [...lines, line].slice(0, Math.floor((h - 160) / 34)).forEach((t, i) => g.fillText(t, x + 35, y + 165 + i * 34, w - 70));
     g.restore(); g.textAlign = 'center';
   }
+  const go2 = () => { const v = viewing; go('people'); viewing = v; };
   function drawProfileTab(g, btn, text) {
     const mineCard = (y, h) => drawCard(g, av, me ? me.name : 'Guest', me && me.pic, 62, y, 900, h);
     if (editing === 'bio') {
@@ -1313,32 +1404,175 @@ addEventListener('load', () => {
     } else {
       mineCard(75, 440);
       btn('Edit bio', 62, 540, 440, 100, () => editing = 'bio'); btn('Background', 522, 540, 440, 100, () => editing = 'bg');
-      btn('Done', 262, 660, 500, 90, () => go('main'), true);
+      if (me && me.uid) btn('My public page', 62, 660, 440, 90, () => { viewing = {uid: me.uid, name: me.name, pic: me.pic, av}; go2(); });
+      btn('Done', 522, 660, 440, 90, () => go('main'), true);
     }
-  }
-  function drawViewing(g, btn) {
-    const d = cards.get(viewing); if (!d) return;
-    drawCard(g, clean(d.av), d.name || 'Guest', d.pic, 62, 50, 900, 560);
-    btn('Close', 312, 650, 400, 90, () => viewing = null);
   }
   // the player whose name tag a hand is pointing at
   function aimedTag(h) {
     const rc = caster(h);
-    for (const [id, a] of others) if (a.tag && cards.has(id) && rc.ray.distanceToPoint(a.tag.position) < .14) return id;
+    for (const [id, a] of others) if (a.tag && a.tag.visible && cards.has(id) && rc.ray.distanceToPoint(a.tag.position) < .14) return id;
     return null;
   }
 
+  /* ---------- settings, people, publishing ---------- */
+  let prefs = {turn: false, smooth: false}; try { prefs = {...prefs, ...JSON.parse(localStorage.getItem('meowdit-prefs'))}; } catch {}
+  const setPref = (k, v) => { prefs[k] = v; try { localStorage.setItem('meowdit-prefs', JSON.stringify(prefs)); } catch {} };
+  let turned = false;
+  function turn(R, dt) {
+    if (!prefs.turn || !R) return;
+    const x = R.x; let a = 0;
+    if (prefs.smooth) a = Math.abs(x) > .2 ? -x * dt * 1.8 : 0;
+    else if (Math.abs(x) < .3) turned = false;
+    else if (Math.abs(x) > .7 && !turned) { a = -Math.sign(x) * Math.PI / 6; turned = true; }
+    if (!a) return;
+    const at = V().setFromMatrixPosition(A.cam.matrixWorld);
+    rig.position.sub(at).applyAxisAngle(new THREE.Vector3(0, 1, 0), a).add(at); rig.rotateY(a);
+  }
+  let social = {friends: {}, blocks: {}, by: {}}, socialAt = -1e9, ptab2 = 'search', query = '', results = [], peopleNote = '', matOpen = false, matKind = 'plastic', hover = null;
+  const hidden = uid => !!(uid && (social.blocks[uid] || social.by[uid]));
+  const redraw2 = () => { if (menu) draw(); };
+  function refreshSocial() { if (me && me.uid) cloud.social().then(s => { social = s; applyHidden(); redraw2(); }).catch(() => {}); }
+  function applyHidden() {
+    others.forEach((a, id) => {
+      const d = cards.get(id), off = hidden(d && d.uid);
+      a.head.visible = !off; if (a.tag) a.tag.visible = !off; if (off) a.left.visible = a.right.visible = false;
+      [...maker.children, ...props.children].forEach(o => { if (o.userData.owner === id) o.visible = !off; });
+      theirs.forEach(e => { if (e.owner === id && e.m) e.m.g.visible = !off; });
+    });
+  }
+  const safePic = p => typeof p === 'string' && p.startsWith('data:image/jpeg;base64,') && p.length < 60000;
+  function image(pic) {
+    if (!safePic(pic)) return null;
+    let img = imgs.get(pic);
+    if (!img) { img = new Image(); img.onload = redraw2; img.src = pic; imgs.set(pic, img); }
+    return img.complete && img.width ? img : null;
+  }
+  const parseLook = s => { try { return clean(typeof s === 'string' ? JSON.parse(s) : s); } catch { return clean(); } };
+  async function openPerson(uid) {
+    peopleNote = 'Loading...'; redraw2();
+    try { const p = await cloud.person(uid); if (!p) throw new Error('That profile is gone'); viewing = {uid, name: p.name, pic: p.pic, av: parseLook(p.av)}; peopleNote = ''; } catch (e) { peopleNote = e.message; }
+    redraw2();
+  }
+  function openRigs(v) {
+    v.tab = 'rigs'; v.page = 0; v.rigs = null; v.note = 'Loading...';
+    cloud.published(v.uid).then(all => { v.rigs = Object.entries(all).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at); v.note = v.rigs.length ? '' : 'No published rigs yet'; }, e => v.note = e.message).finally(redraw2);
+  }
+  function drawViewing(g, btn, text) {
+    const v = viewing;
+    if (v.tab === 'rigs') {
+      text(String(v.name).slice(0, 20) + '’s rigs', 512, 45, 40);
+      (v.rigs || []).slice(v.page * 6, v.page * 6 + 6).forEach((x, i) => {
+        const px = 40 + (i % 3) * 325, py = 90 + Math.floor(i / 3) * 280, img = image(x.pic);
+        g.fillStyle = '#10111a'; g.fillRect(px, py, 295, 190); if (img) g.drawImage(img, px + 21, py, 253, 190);
+        text(String(x.name).slice(0, 18), px + 147, py + 212, 26);
+        btn('Spawn', px + 60, py + 230, 175, 42, () => { v.note = 'Spawning...'; cloud.load({kind: 'rig', owner: v.uid, id: x.id, name: String(x.name).slice(0, 24), rig: x.name}).then(m => v.note = m, e => v.note = e.message).finally(redraw2); });
+      });
+      text(v.note || '', 512, 655, 28);
+      btn('Previous', 40, 690, 250, 65, () => v.page = Math.max(0, v.page - 1)); btn('Back', 387, 690, 250, 65, () => v.tab = ''); btn('Next', 734, 690, 250, 65, () => v.page = Math.min(Math.max(0, Math.ceil((v.rigs || []).length / 6) - 1), v.page + 1));
+      return;
+    }
+    drawCard(g, clean(v.av), v.name || 'Guest', v.pic, 62, 25, 900, 450);
+    const other = me && v.uid && v.uid !== me.uid, isFriend = social.friends[v.uid], isBlocked = social.blocks[v.uid];
+    const change = fn => fn.then(refreshSocial, e => { v.note = e.message; redraw2(); });
+    if (other) {
+      btn(isFriend ? 'Unfriend' : 'Add friend', 62, 500, 290, 80, () => change(cloud.friend(v.uid, v.name, !isFriend)), !!isFriend);
+      btn(isBlocked ? 'Unblock' : 'Block', 367, 500, 290, 80, () => change(cloud.block(v.uid, v.name, !isBlocked)), !!isBlocked);
+    }
+    if (me && v.uid && !hidden(v.uid)) btn('Rigs', 672, 500, 290, 80, () => openRigs(v));
+    if (me && me.admin && v.peer) btn(kickNote || (sureKick === v.peer ? 'Sure? Kick' : 'Kick from room'), 262, 595, 500, 70, () => {
+      if (sureKick !== v.peer) { sureKick = v.peer; kickNote = ''; return; }
+      sureKick = ''; kickNote = 'Kicking...';
+      cloud.kick(room, v.peer).then(() => kickNote = 'Kick sent', e => kickNote = e.message.slice(0, 28)).finally(redraw2);
+    }, sureKick === v.peer);
+    text(v.note || (me ? (v.uid ? '' : 'This player is a guest') : 'Log in to add friends'), 512, 680, 26);
+    btn('Close', 312, 705, 400, 58, () => { viewing = null; sureKick = kickNote = ''; });
+  }
+  function drawPeople(g, btn, text) {
+    [['search', 'Search'], ['friends', 'Friends'], ['blocked', 'Blocked']].forEach(([k, s], i) => btn(s, 20 + i * 332, 10, 320, 60, () => ptab2 = k, ptab2 === k));
+    const person = (uid, name, i, y) => btn(String(name).slice(0, 14), 20 + (i % 3) * 332, y + Math.floor(i / 3) * 80, 320, 68, () => openPerson(uid));
+    if (!me) text('Log in before entering VR to find people', 512, 350, 34);
+    else if (ptab2 === 'search') {
+      text((query || 'Type a username') + '_', 450, 105, 36);
+      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL_', 'ZXCVBNM'].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 140 + y * 82, 92, 74, () => { if (query.length < 20) query += k.toLowerCase(); })));
+      btn('⌫', 714, 386, 92, 74, () => query = query.slice(0, -1));
+      btn('Search', 814, 386, 196, 74, () => { if (!query) return; peopleNote = 'Searching...'; cloud.search(query).then(r => { results = r.filter(p => p.uid !== me.uid && !hidden(p.uid)); peopleNote = results.length ? '' : 'Nobody found'; }, e => peopleNote = e.message).finally(redraw2); }, true);
+      results.forEach((p, i) => person(p.uid, p.name, i, 480));
+    } else {
+      const list = Object.entries(ptab2 === 'friends' ? social.friends : social.blocks).filter(([u]) => ptab2 === 'blocked' || !hidden(u));
+      list.slice(0, 18).forEach(([uid, name], i) => person(uid, name, i, 100));
+      if (!list.length) text(ptab2 === 'friends' ? 'No friends yet' : 'Nobody is blocked', 512, 320, 34);
+    }
+    text(peopleNote, 512, 660, 28); btn('Back', 312, 690, 400, 65, () => go('main'));
+  }
+  function drawSettings(btn, text) {
+    text('Settings', 512, 80, 60);
+    text('Turning uses the right stick', 512, 190, 30);
+    btn(prefs.turn ? 'Turning: On' : 'Turning: Off', 262, 240, 500, 110, () => setPref('turn', !prefs.turn), prefs.turn);
+    btn('Snap turn', 262, 380, 240, 100, () => setPref('smooth', false), !prefs.smooth); btn('Smooth turn', 522, 380, 240, 100, () => setPref('smooth', true), prefs.smooth);
+    btn('Done', 312, 640, 400, 100, () => go('main'), true);
+  }
+  // photo taken with the right hand before a rig is published
+  let photo = null;
+  function startPhoto(item) {
+    stopPhoto(); const right = hands.find(h => h.src && h.src.handedness === 'right'); if (!right) return 'Turn on your right controller';
+    const rt = new THREE.WebGLRenderTarget(320, 240), view = new THREE.PerspectiveCamera(50, 4 / 3, .02, 200);
+    const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(.24, .18), new THREE.MeshBasicMaterial({map: rt.texture, side: THREE.DoubleSide}));
+    screenMesh.position.set(0, .14, -.05); view.position.z = -.12; right.aim.add(screenMesh, view);
+    photo = {item, rt, view, screenMesh, shoot: false};
+    return 'Let go of X, aim at your rig, pull the right trigger';
+  }
+  function stopPhoto() { if (!photo) return; const p = photo; photo = null; p.screenMesh.parent.remove(p.screenMesh); p.view.parent.remove(p.view); p.rt.dispose(); }
+  function renderPhoto() {
+    if (!photo) return;
+    const {rt, view, screenMesh, shoot, item} = photo, shown = pad.visible;
+    screenMesh.visible = pad.visible = false; const dots = M.flatMap(m => m.bones.map(b => b.userData.mk)); dots.forEach(k => k.visible = false); const rays = hands.map(h => h.ray.visible); hands.forEach(h => h.ray.visible = false);
+    A.r.xr.enabled = false; A.r.setRenderTarget(rt); A.r.render(A.sc, view);
+    let pic = null;
+    if (shoot) {
+      const px = new Uint8Array(320 * 240 * 4); A.r.readRenderTargetPixels(rt, 0, 0, 320, 240, px);
+      const c = document.createElement('canvas'); c.width = 320; c.height = 240; const g = c.getContext('2d'), img = g.createImageData(320, 240);
+      for (let y = 0; y < 240; y++) img.data.set(px.subarray((239 - y) * 1280, (240 - y) * 1280), y * 1280);
+      for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+      if (!A.sc.background) { for (let i = 0; i < img.data.length; i += 4) if (!img.data[i] && !img.data[i + 1] && !img.data[i + 2]) img.data.set([30, 32, 44], i); }
+      g.putImageData(img, 0, 0); pic = c.toDataURL('image/jpeg', .7);
+    }
+    A.r.setRenderTarget(null); A.r.xr.enabled = true;
+    screenMesh.visible = true; pad.visible = shown; dots.forEach(k => k.visible = true); hands.forEach((h, i) => h.ray.visible = rays[i]);
+    if (pic) { stopPhoto(); note2 = saveNote = 'Publishing...'; cloud.publish(item, pic).then(() => { saveNote = 'Published ' + (item.name || item.rig); pubs[item.id] = true; }, e => saveNote = e.message).finally(redraw2); }
+  }
+  function outline() {
+    const lit = new Set(screen || menu ? [] : hands.map(h => h.src && aimedTag(h)).filter(Boolean));
+    others.forEach((a, id) => {
+      if (!a.tag) return;
+      if (!a.ring) { a.ring = new THREE.Sprite(new THREE.SpriteMaterial({color: 0xffd93d, depthWrite: false})); a.ring.scale.set(.535, .16, 1); a.ring.renderOrder = 1; crowd.add(a.ring); }
+      a.tag.renderOrder = 2; a.ring.position.copy(a.tag.position); a.ring.visible = lit.has(id) && a.tag.visible;
+    });
+  }
+
   /* ---------- menus ---------- */
+  function round(g, x, y, w, h, r) { r = Math.min(r, h / 2, w / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function draw() {
     const g = cv.getContext('2d'); hot = [];
-    g.fillStyle = '#1f1f23'; g.fillRect(0, 0, 1024, 768); g.textBaseline = 'middle'; g.textAlign = 'center';
-    const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = size + 'px system-ui'; g.fillText(s, x, y); };
-    const btn = (s, x, y, w, h, act, on) => { g.fillStyle = on ? '#b8651b' : '#3a3a40'; g.fillRect(x, y, w, h); text(s, x + w / 2, y + h / 2); hot.push({x, y, w, h, act}); };
+    const bg = g.createLinearGradient(0, 0, 0, 768); bg.addColorStop(0, '#262a45'); bg.addColorStop(1, '#12131f');
+    g.clearRect(0, 0, 1024, 768); g.fillStyle = bg; round(g, 2, 2, 1020, 764, 36); g.fill(); g.strokeStyle = '#8b7bff'; g.lineWidth = 4; g.stroke(); g.textBaseline = 'middle'; g.textAlign = 'center';
+    const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = '600 ' + size + 'px system-ui'; g.fillText(s, x, y); };
+    const btn = (s, x, y, w, h, act, on) => {
+      const lit = hover === x + ',' + y;
+      g.fillStyle = on ? (lit ? '#ff9f5a' : '#f07f2e') : lit ? '#575d8c' : '#383c5c'; round(g, x, y, w, h, 18); g.fill();
+      g.strokeStyle = lit ? '#fff' : 'rgba(255,255,255,.12)'; g.lineWidth = lit ? 4 : 2; g.stroke();
+      text(s, x + w / 2, y + h / 2, Math.min(32, h * .5)); hot.push({x, y, w, h, act});
+    };
     const tabs = () => (studio ? [] : ['Build', 'Scene', 'Room']).forEach((t, i) => btn('Page ' + (i + 1) + ': ' + t, 20 + i * 332, 10, 320, 60, () => page = i + 1, page === i + 1));
-    if (['main', 'avatar', 'code'].includes(menu)) drawScreen(g, btn, text);
-    else if (menu === 'profile') drawViewing(g, btn);
+    if (['main', 'avatar', 'code', 'people', 'settings'].includes(menu)) drawScreen(g, btn, text);
+    else if (menu === 'profile') { if (viewing) drawViewing(g, btn, text); }
     else if (menu === 'saves') drawSaves(btn, text);
     else if (menu === 'maker' && page === 3) { tabs(); drawRoom(btn, text); }
+    else if (menu === 'maker' && matOpen) {
+      text('Choose a material', 512, 60, 44);
+      MATS.forEach((m, i) => btn(m[0].toUpperCase() + m.slice(1), 62 + (i % 3) * 305, 130 + Math.floor(i / 3) * 150, 290, 130, () => { matKind = m; matOpen = false; }, matKind === m));
+      text('Pick Paint to put a material on something you already built', 512, 640, 28); btn('Back', 312, 670, 400, 80, () => matOpen = false);
+    }
     else if (menu === 'maker') {
       tabs();
       const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['delete','Delete'],['joint','Add joint'],['blob','Blob']]
@@ -1357,8 +1591,8 @@ addEventListener('load', () => {
       hot.push({x: 345, y: 347, w: 659, h: 76, act: x => { c[2] = Math.min(1, Math.max(0, (x - 345) / 651)); paintWith(); }});
       btn('Wheel: pen', 345, 440, 324, 80, () => target = 'pen', target === 'pen'); btn('Wheel: sky', 680, 440, 324, 80, () => target = 'sky', target === 'sky');
       btn('Undo last', 345, 540, 324, 80, () => { const o = history.pop(); if (o) drop(o); }); btn('Clear joints', 680, 540, 324, 80, () => joints.slice().forEach(drop));
-      g.fillStyle = color; g.fillRect(345, 635, 80, 40);
-      text(note2 || (page === 1 ? 'Add joints inside shapes, then Finish rig' : 'Use Paint to recolour a light or camera'), 720, 655, 26);
+      g.fillStyle = color; g.fillRect(345, 635, 40, 40); btn('Material: ' + matKind, 395, 627, 260, 56, () => matOpen = true);
+      text(note2 || (page === 1 ? 'Add joints inside shapes, then Finish rig' : 'Use Paint to recolour a light or camera'), 835, 655, 19);
       if (page === 2) btn('Import rigs (leaves VR)', 20, 690, 984, 68, () => { $('#a3msg').textContent = 'Press Load a model to import your rig, then Start VR.'; A.r.xr.getSession().end(); });
     } else if (menu === 'mode') {
       text('Point and pull the trigger to choose', 512, 60);
@@ -1391,11 +1625,11 @@ addEventListener('load', () => {
     }
     tex.needsUpdate = true;
   }
-  let saves = [], savePage = 0, saveNote = '', sure = '', busy = false;
+  let pubs = {}, saves = [], savePage = 0, saveNote = '', sure = '', busy = false;
   const redrawSaves = () => { if (menu === 'saves') draw(); };
   async function job(fn) {
     if (busy) return; busy = true; saveNote = 'Working...'; redrawSaves();
-    try { saveNote = await fn() || ''; saves = await cloud.list(); } catch (e) { saveNote = e.message; }
+    try { saveNote = await fn() || ''; saves = await cloud.list(); if (me && me.uid) pubs = await cloud.published(me.uid).catch(() => ({})); } catch (e) { saveNote = e.message; }
     busy = false; redrawSaves();
   }
   let renaming = null, newName = '', sureRig = null, sureBones = null;
@@ -1413,10 +1647,15 @@ addEventListener('load', () => {
     const pages = Math.max(1, Math.ceil(saves.length / 5)); savePage = Math.min(savePage, pages - 1);
     saves.slice(savePage * 5, savePage * 5 + 5).forEach((x, i) => {
       const y = 205 + i * 85;
-      text(((x.kind === 'rig' ? 'Rig: ' : 'Anim: ') + (x.name || x.rig)).slice(0, 30), 250, y + 24, 28); text(new Date(x.at).toLocaleString(), 250, y + 56, 22);
-      btn('Load', 500, y, 160, 75, () => job(() => cloud.load(x)));
-      btn('Rename', 672, y, 160, 75, () => { renaming = x; newName = String(x.name || x.rig).slice(0, 24); });
-      btn(sure === x.id ? 'Sure?' : 'Delete', 844, y, 160, 75, () => { if (sure !== x.id) sure = x.id; else job(async () => { await cloud.remove(x.id); sure = ''; return 'Deleted'; }); });
+      text(((x.kind === 'rig' ? 'Rig: ' : 'Anim: ') + (x.name || x.rig)).slice(0, 24), 200, y + 24, 26); text(new Date(x.at).toLocaleDateString(), 200, y + 56, 22);
+      btn('Load', 392, y, 135, 75, () => job(() => cloud.load(x)));
+      btn('Rename', 537, y, 150, 75, () => { renaming = x; newName = String(x.name || x.rig).slice(0, 24); });
+      if (x.kind === 'rig') btn(photo && photo.item.id === x.id ? 'Cancel' : pubs[x.id] ? 'Unpublish' : 'Publish', 697, y, 170, 75, () => {
+        if (photo && photo.item.id === x.id) { stopPhoto(); saveNote = ''; }
+        else if (pubs[x.id]) job(async () => { await cloud.unpublish(x.id); delete pubs[x.id]; return 'Unpublished'; });
+        else job(async () => { if (!M.some(m => m.name === (x.name || x.rig))) await cloud.load(x); return startPhoto(x); });
+      }, !!pubs[x.id]);
+      btn(sure === x.id ? 'Sure?' : 'Delete', 877, y, 135, 75, () => { if (sure !== x.id) sure = x.id; else job(async () => { await cloud.remove(x.id); sure = ''; return 'Deleted'; }); });
     });
     btn('Newer', 20, 645, 200, 65, () => savePage = Math.max(0, savePage - 1)); btn('Older', 804, 645, 200, 65, () => savePage++);
     text('Page ' + (savePage + 1) + ' of ' + pages, 512, 678, 28); text(saveNote, 512, 740, 28);
@@ -1588,14 +1827,15 @@ addEventListener('load', () => {
       const s = h.src; h.ray.visible = h.cursor.visible = false; if (h.model) h.model.visible = !!s; h.dot.visible = false; if (!s || !s.gamepad) return;
       const b = s.gamepad.buttons, down = i => !!(b[i] && b[i].pressed);
       moveHand(h, b);
-      input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5)};
+      input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5), x: s.gamepad.axes[2] || 0};
     });
     const R = input.right, L = input.left, hit = (side, v) => input[side] && input[side][v] && !(prev[side] || {})[v];
     if (screen === 'code' && room) go(null);
-    if (!screen) locomote(R, L, dt); sizeDots(); rig.updateMatrixWorld(true); placeBody();
-    if (viewing && !cards.has(viewing)) viewing = null;
+    if (!screen) { locomote(R, L, dt); turn(R, dt); } sizeDots(); rig.updateMatrixWorld(true); placeBody();
+    if (viewing && viewing.peer && !cards.has(viewing.peer)) viewing = null;
+    if (photo && !menu && !screen && hit('right', 'trigger')) photo.shoot = true;
     const wasViewing = viewing;
-    if (!screen && !menu && !drag && !act) Object.entries(input).forEach(([side, i]) => { if (hit(side, 'trigger')) viewing = aimedTag(i.h) || viewing; });
+    if (!screen && !menu && !drag && !act && !photo) Object.entries(input).forEach(([side, i]) => { const id = hit(side, 'trigger') && aimedTag(i.h); if (id) { const d = cards.get(id); viewing = {peer: id, uid: d.uid, name: d.name, pic: d.pic, av: d.av}; refreshSocial(); sureKick = kickNote = ''; } });
     const want = screen ? (++ticks > 5 ? screen : null) : R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : viewing ? 'profile' : null;
     if (want) { release(); penUp(); }
     showMenu(want);
@@ -1605,6 +1845,7 @@ addEventListener('load', () => {
     const c = input[active];
     stick.visible = mode === 'pen' && !!c && !screen;
     if (c && stick.parent !== c.h.aim) c.h.aim.add(stick);
+    let over = null;
     Object.entries(input).forEach(([side, i]) => {
       if (!i.h.ray) return;
       const p = point(i.h, i.h);
@@ -1612,10 +1853,12 @@ addEventListener('load', () => {
         const x = p.uv.x * 1024, y = (1 - p.uv.y) * 768, z = hot.find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h);
         if (z) { z.act(x, y); if (A.r.xr.isPresenting) draw(); }
       }
+      if (menu && p) { const hx = p.uv.x * 1024, hy = (1 - p.uv.y) * 768, z = hot.find(z => hx >= z.x && hx <= z.x + z.w && hy >= z.y && hy <= z.y + z.h); if (z) over = z.x + ',' + z.y; }
       const near = (mode === 'free' || mode === 'pose') && touching(wp(i.h.grip));
       i.h.dot.visible = !!near || !!i.h.plain; i.h.dot.material.color.set(near ? 0x55ff88 : 0xf2c49b);
     });
-    if (c && !menu && !screen) {
+    outline();
+    if (c && !menu && !screen && !photo) {
       const t = hit(active, 'trigger'), gr = hit(active, 'grip') && claimed[active];
       if (mode === 'pen') {
         if (t) penDown(c.h);
@@ -1637,10 +1880,11 @@ addEventListener('load', () => {
       M.forEach(m => setPose(m, poseOf(F[i], m), poseOf(F[(i + 1) % n], m), $('#tween').checked ? pos - i : 0));
       if (i !== cur) { cur = i; if (menu === 'frames') draw(); }
     }
+    if (menu && over !== hover) { hover = over; draw(); }
     netTick(now, input);
     A.tc.visible = false;
     head.visible = true; renderCams(); head.visible = false;
-    renderMirror();
+    renderMirror(); renderPhoto();
     A.r.render(A.sc, A.cam);
   }
 
@@ -1649,13 +1893,13 @@ addEventListener('load', () => {
     try {
       const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor']});
       s.addEventListener('end', () => {
-        release(); penUp(); exitStudio(); if (mirror) toggleMirror(); screen = null; if (playing) tlplay(); showMenu(null);
+        release(); penUp(); stopPhoto(); exitStudio(); if (mirror) toggleMirror(); screen = null; if (playing) tlplay(); showMenu(null);
         A.r.setAnimationLoop(null); A.sc.remove(body, rig, rig.userData.floor, pad); rig.remove(A.cam);
         view3d(A, M.length); A.cam.scale.set(1, 1, 1); A.cam.updateProjectionMatrix(); a3show($('#a3show').checked);
         start.hidden = false; F.forEach(f => f.dirty = true); thSoon(200);
       });
       await A.r.xr.setSession(s);
-      goHome(); wearMine(); ticks = 0; go('main'); rig.add(A.cam); A.sc.add(maker, jg, props, body, crowd); A.sc.add(rig, rig.userData.floor, pad);
+      goHome(); refreshSocial(); wearMine(); ticks = 0; go('main'); rig.add(A.cam); A.sc.add(maker, jg, props, body, crowd); A.sc.add(rig, rig.userData.floor, pad);
       start.hidden = true; a3show(true); A.r.setAnimationLoop(tick);
     } catch (e) { note('VR did not start: ' + e.message); }
   }
