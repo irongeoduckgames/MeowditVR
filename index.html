@@ -720,7 +720,7 @@ let me = null, cloud;
     $('#acform').hidden = !!me; $('#acme').hidden = !me;
     $('#acin').textContent = me ? 'Account' : 'Sign up / Log in'; $('#acwho').hidden = !me; $('#acwho').textContent = me ? me.name : '';
   }
-  async function profile() { await cloud.checkAdmin(); const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; card().then(() => p.avatar && rtdb('public/' + me.uid, 'PATCH', {av: p.avatar})).catch(() => {}); if (p.avatar) try { localStorage.setItem('meowdit-avatar', p.avatar); dispatchEvent(new Event('meowdit-avatar')); } catch {} } show(); }
+  async function profile() { await cloud.checkAdmin(); const p = await db('profile'); if (p) { me.name = p.name; me.pic = p.pic || ''; card().then(() => p.avatar && rtdb('public/' + me.uid, 'PATCH', {av: stripRig(p.avatar)})).catch(() => {}); if (p.avatar) try { localStorage.setItem('meowdit-avatar', p.avatar); dispatchEvent(new Event('meowdit-avatar')); } catch {} } show(); }
   async function auth(create) {
     if (!ready) return msg('Online accounts are not set up yet.');
     const name = $('#acu').value.trim(), password = $('#acp').value;
@@ -743,9 +743,15 @@ let me = null, cloud;
     if (!r.ok) throw new Error('Refused. Publish the new database rules.');
     return r.json();
   }
+  const stripRig = s => { try { const o = JSON.parse(s); o.rig = null; return JSON.stringify(o); } catch { return ''; } };
   const card = () => rtdb('public/' + me.uid, 'PATCH', {name: me.name, lname: me.name.toLowerCase(), pic: me.pic || ''});
   cloud = {
     share: card,
+    avList: async () => Object.entries(await db('avs') || {}).map(([id, v]) => ({id, ...v})).sort((a, b) => b.at - a.at),
+    async avSave(name, data) { const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5); await db('avdata/' + id, 'PUT', data); await db('avs/' + id, 'PUT', {name, at: Date.now()}); },
+    avGet: id => db('avdata/' + id),
+    async avDel(id) { await db('avs/' + id, 'DELETE'); await db('avdata/' + id, 'DELETE'); },
+    rawData: id => db('data/' + id),
     async search(q) { const e = v => encodeURIComponent(JSON.stringify(v)); const r = await rtdb('public', 'GET', undefined, '&orderBy=' + e('lname') + '&startAt=' + e(q) + '&endAt=' + e(q + '\uf8ff') + '&limitToFirst=9'); return Object.entries(r || {}).map(([uid, x]) => ({uid, name: x.name})); },
     person: uid => rtdb('public/' + encodeURIComponent(uid)),
     async social() { const [friends, blocks, by] = await Promise.all([db('friends'), db('blocks'), rtdb('blockedBy/' + me.uid)]); return {friends: friends || {}, blocks: blocks || {}, by: by || {}}; },
@@ -774,7 +780,7 @@ let me = null, cloud;
     async kicks(room) { const r = await fetch(root('kicks/' + room), {cache: 'no-store'}); return r.ok ? await r.json() || {} : {}; },
     encode: async m => { const x = await rigData(m); return x && pack(x); },
     decode: s => { const x = unpack(s); if (x.files) x.files = x.files.map(f => new File([unb64(f.b)], f.name)); return x; },
-    putAvatar: async look => { await db('profile', 'PATCH', {avatar: JSON.stringify(look)}); await rtdb('public/' + me.uid, 'PATCH', {av: JSON.stringify(look)}); await card(); },
+    putAvatar: async look => { await db('profile', 'PATCH', {avatar: JSON.stringify(look)}); await rtdb('public/' + me.uid, 'PATCH', {av: stripRig(JSON.stringify(look))}); await card(); },
     async list() { const all = await db('index') || {}; return Object.entries(all).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at); },
     rename: (id, name) => db('index/' + id, 'PATCH', {name}),
     async remove(id) { await cloud.unpublish(id).catch(() => {}); await db('index/' + id, 'DELETE'); await db('data/' + id, 'DELETE'); },
@@ -872,8 +878,8 @@ addEventListener('load', () => {
       aim.addEventListener('connected', e => h.src = e.data); aim.addEventListener('disconnected', () => h.src = null);
       grip.add(h.dot); rig.add(aim, grip); hands.push(h);
     }
-    cv = document.createElement('canvas'); cv.width = 1024; cv.height = 768; tex = new THREE.CanvasTexture(cv);
-    pad = new THREE.Mesh(new THREE.PlaneGeometry(1, .75), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
+    cv = document.createElement('canvas'); cv.width = 1024; cv.height = 838; tex = new THREE.CanvasTexture(cv);
+    pad = new THREE.Mesh(new THREE.PlaneGeometry(1, .818), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
     pad.renderOrder = 1000; pad.visible = false;
     stick = new THREE.Mesh(new THREE.CylinderGeometry(.006, .014, .12, 12), new THREE.MeshBasicMaterial({color: 0xffaa33}));
     stick.rotation.x = -Math.PI / 2; stick.position.z = -.06;
@@ -1071,16 +1077,23 @@ addEventListener('load', () => {
   }
   function wear(id) {
     const a = others.get(id), d = cards.get(id); if (!a || !d) return;
-    const look = clean(d.av); dress(a.head, look, 'head'); dress(a.left, look, 'left'); dress(a.right, look, 'right');
+    rebuildRemote(a, clean(d.av));
     if (a.tag) crowd.remove(a.tag); a.tag = card(d); crowd.add(a.tag);
   }
   const whoAmI = () => ({t: 'who', id: peer.id, name: me ? me.name : 'Guest', pic: me ? me.pic : '', uid: me && me.uid || '', av});
-  function avatar(id) {
-    let a = others.get(id); if (a) return a;
-    a = {head: new THREE.Mesh(new THREE.SphereGeometry(.13, 32, 20), new THREE.MeshStandardMaterial({color: 0xffffff})), left: makeHand(true), right: makeHand(false)};
-    crowd.add(a.head, a.left, a.right); a.head.userData.skinPart = true; others.set(id, a); wear(id); return a;
+  function rebuildRemote(a, look) {
+    if (a.root) crowd.remove(a.root);
+    const b = buildBody(look); a.root = b.root; a.parts = b.parts; a.look = look; crowd.add(a.root);
+    if (look.rig) {
+      if (a.rigData !== look.rig.data) {
+        if (a.rig) crowd.remove(a.rig.g); a.rig = null; const data = a.rigData = look.rig.data;
+        rigInst(data, look.rig.name).then(m => { if (a.dead || a.rigData !== data) return; a.rig = m; crowd.add(m.g); a.root.visible = false; }, () => {});
+      }
+    } else { if (a.rig) crowd.remove(a.rig.g); a.rig = null; a.rigData = ''; }
+    a.root.visible = !(a.rig && look.rig);
   }
-  function gone(id) { dropOwned(id); const a = others.get(id); if (a) crowd.remove(a.head, a.left, a.right, ...(a.ring ? [a.ring] : []), ...(a.tag ? [a.tag] : [])); others.delete(id); }
+  function avatar(id) { let a = others.get(id); if (a) return a; a = {}; others.set(id, a); rebuildRemote(a, clean()); wear(id); return a; }
+  function gone(id) { dropOwned(id); const a = others.get(id); if (a) { a.dead = true; crowd.remove(a.root, ...(a.rig ? [a.rig.g] : []), ...(a.ring ? [a.ring] : []), ...(a.tag ? [a.tag] : [])); } others.delete(id); }
   const place = (o, d) => { o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.setScalar(d.k); };
   function receive(d, c) {
     if (!d || typeof d !== 'object') return;
@@ -1094,9 +1107,11 @@ addEventListener('load', () => {
     else if (d.t === 'rigdel') dropRig(d.id);
     else if (d.t === 'pose') {
       if (others.size >= MAX - 1 && !others.has(d.id)) return;
-      const a = avatar(d.id); place(a.head, d.head);
-      if (a.tag) { a.tag.position.copy(a.head.position); a.tag.position.y += .13 * d.head.k + .15; }
-      ['left', 'right'].forEach(s => { a[s].visible = !!d[s]; if (d[s]) { place(a[s], d[s]); a[s].pose(d[s].curl, 1); } });
+      if (!d.head || !nums(d.head.p, 3) || !nums(d.head.q, 4) || !(d.head.k > 0 && d.head.k < 20)) return;
+      const a = avatar(d.id), hd = {p: V().fromArray(d.head.p), q: Q().fromArray(d.head.q)};
+      const st = s => d[s] && nums(d[s].p, 3) && nums(d[s].q, 4) ? {p: V().fromArray(d[s].p), q: Q().fromArray(d[s].q), curl: d[s].curl} : null;
+      drive(a, hd, st('left'), st('right'), d.head.k);
+      if (a.tag) { a.tag.position.copy(hd.p); a.tag.position.y += .13 * d.head.k + .15; }
     } else if (d.t === 'who') { cards.set(d.id, d); wear(d.id); }
     else if (d.t === 'obj') unpack(d);
     else if (d.t === 'del') { const o = find(d.id); if (o) drop(o); known.delete(d.id); }
@@ -1184,52 +1199,211 @@ addEventListener('load', () => {
   }
 
   /* ---------- main menu, avatar and mirror ---------- */
-  let screen = null, ticks = 0, shape = 'ball', size = .06, tall = false, part = 'head', dummy = null, mirror = null;
+  let screen = null, ticks = 0, shape = 'ball', size = .06, tall = false, part = 'head', mirror = null;
   const KINDS = ['ball', 'box', 'cone', 'cyl', 'tube', 'ring', 'blob'], SW = ['#ffffff', '#222222', '#e5484d', '#f5a623', '#ffd93d', '#46a758', '#3e8ed0', '#8e4ec6'];
   const okColor = c => /^#[0-9a-f]{6}$/i.test(c), nums = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+  /* ---------- avatar bodies: head, torso, forearms and hands ---------- */
+  const PARTS = ['head', 'torso', 'fL', 'fR', 'hL', 'hR'], LABEL = {head: 'Head', torso: 'Torso', fL: 'L forearm', fR: 'R forearm', hL: 'L hand', hR: 'R hand'};
+  const BLUE = '#3f51e0', UPV = new THREE.Vector3(0, 1, 0), DIM = {torso: [.28, .42, .16], fL: [.06, .06, .2], fR: [.06, .06, .2], hL: [.09, .07, .1], hR: [.09, .07, .1]};
   function clean(x) {
     x = x || {};
-    const fix = a => a && typeof a.s === 'number' ? {...a, s: [a.s, a.s * (a.t || 1), a.s]} : a;
-    const ok = a => a && ['head', 'left', 'right'].includes(a.on) && KINDS.includes(a.k) && okColor(a.c) && nums(a.p, 3) && nums(a.q, 4) && nums(a.s, 3) && (!['tube', 'blob'].includes(a.k) || (Array.isArray(a.pts) && a.pts.length > (a.k === 'blob' ? 0 : 1) && a.pts.length <= 200 && a.pts.every(q => nums(q, 3)) && a.r > 0 && a.r < 1));
-    return {head: okColor(x.head) ? x.head : '#ffffff', hands: okColor(x.hands) ? x.hands : '#cccccc', acc: (Array.isArray(x.acc) ? x.acc : []).map(fix).filter(ok).slice(0, 40),
+    const col = c => okColor(c) ? c : BLUE, old = x.cols || {head: x.head, torso: x.head, fL: x.hands, fR: x.hands, hL: x.hands, hR: x.hands};
+    const fix = a => { if (!a) return a; const b = {...a}; if (b.on === 'left') b.on = 'hL'; if (b.on === 'right') b.on = 'hR'; if (typeof b.s === 'number') b.s = [b.s, b.s * (b.t || 1), b.s]; return b; };
+    const ok = a => a && PARTS.includes(a.on) && KINDS.includes(a.k) && okColor(a.c) && nums(a.p, 3) && nums(a.q, 4) && nums(a.s, 3) && (!['tube', 'blob'].includes(a.k) || (Array.isArray(a.pts) && a.pts.length > (a.k === 'blob' ? 0 : 1) && a.pts.length <= 200 && a.pts.every(q => nums(q, 3)) && a.r > 0 && a.r < 1));
+    const rg = x.rig, good = rg && typeof rg.data === 'string' && rg.data.length < 2.6e6 && rg.map && PARTS.every(k => Number.isInteger(rg.map[k]) && rg.map[k] >= -1 && rg.map[k] < 3000);
+    return {
+      cols: Object.fromEntries(PARTS.map(k => [k, col(old[k])])), hs: x.hs === 'model' ? 'model' : 'block',
+      acc: (Array.isArray(x.acc) ? x.acc : []).map(fix).filter(ok).slice(0, 40),
       bio: typeof x.bio === 'string' ? x.bio.slice(0, 120) : '',
-      bg: {c: x.bg && okColor(x.bg.c) ? x.bg.c : '#3e8ed0', s: x.bg && [0, 1, 2, 3].includes(x.bg.s) ? x.bg.s : 1}};
+      bg: {c: x.bg && okColor(x.bg.c) ? x.bg.c : '#3e8ed0', s: x.bg && [0, 1, 2, 3].includes(x.bg.s) ? x.bg.s : 1},
+      rig: good ? {name: String(rg.name || 'Rig').slice(0, 30), data: rg.data, map: Object.fromEntries(PARTS.map(k => [k, rg.map[k]])), flip: !!rg.flip, size: Math.min(3, Math.max(.3, +rg.size || 1))} : null
+    };
   }
   let av = clean(); try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {}
-  function dress(root, look, where) {
-    root.traverse(o => { if (o.userData.skinPart) o.material.color.set(look.head); else if (o.isSkinnedMesh) [].concat(o.material).forEach(m => m.color.set(look.hands)); });
-    if (root.userData.acc) root.remove(root.userData.acc);
-    const g = root.userData.acc = new THREE.Group(); root.add(g);
-    look.acc.filter(a => a.on === where).forEach(a => {
-      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
-      o.scale.fromArray(a.s).clampScalar(.005, 1.5); o.position.fromArray(a.p).clampLength(0, 1); o.quaternion.fromArray(a.q); g.add(o);
+  function accMesh(a) {
+    const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
+    const cl = v => (v < 0 ? -1 : 1) * Math.min(1.5, Math.max(.005, Math.abs(v)));
+    o.scale.set(cl(a.s[0]), cl(a.s[1]), cl(a.s[2])); o.position.fromArray(a.p).clampLength(0, 1); o.quaternion.fromArray(a.q); return o;
+  }
+  function buildBody(look) {
+    const root = new THREE.Group(), parts = {};
+    PARTS.forEach(k => {
+      const g = parts[k] = new THREE.Group(), col = look.cols[k];
+      if (look.hs === 'model' && k[0] === 'h') {
+        const m = makeHand(k === 'hL'); m.traverse(o => { if (o.isSkinnedMesh) [].concat(o.material).forEach(x => x.color.set(col)); }); g.add(m); g.userData.hand = m;
+      } else {
+        const o = new THREE.Mesh(k === 'head' ? new THREE.SphereGeometry(.13, 32, 20) : new THREE.BoxGeometry(...DIM[k]), new THREE.MeshStandardMaterial({color: col, roughness: .6}));
+        if (k === 'head') o.scale.y = 1.12; g.add(o);
+      }
+      root.add(g);
+    });
+    look.acc.forEach(a => parts[a.on].add(accMesh(a)));
+    return {root, parts, look, rig: null};
+  }
+  function poseParts(b, hd, hl, hr, k) {
+    const P = b.parts; PARTS.forEach(n => P[n].scale.setScalar(k));
+    P.head.position.copy(hd.p); P.head.quaternion.copy(hd.q);
+    const v = V().set(0, 0, 1).applyQuaternion(hd.q);
+    P.torso.position.copy(hd.p).addScaledVector(UPV, -.4 * k); P.torso.rotation.set(0, Math.atan2(v.x, v.z), 0);
+    [['hL', 'fL', hl], ['hR', 'fR', hr]].forEach(([h, f, st]) => {
+      P[h].visible = P[f].visible = !!st; if (!st) return;
+      P[h].position.copy(st.p); P[h].quaternion.copy(st.q);
+      P[f].position.copy(st.p).add(V().set(0, 0, .16 * k).applyQuaternion(st.q)); P[f].quaternion.copy(st.q);
+      if (st.curl && P[h].userData.hand) P[h].userData.hand.pose(st.curl, .4);
     });
   }
-  let brush = '#e5484d';
-  addEventListener('meowdit-avatar', () => { try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {} if (rig) wearMine(); });
+  // an imported rig wears the same head and hand poses
+  function driveRig(a, hd, hl, hr, k) {
+    const m = a.rig, r = a.look.rig, mp = r.map, face = r.flip ? 0 : Math.PI, g = m.g, bones = m.bones;
+    [mp.head, mp.fL, mp.fR, mp.hL, mp.hR].forEach(i => { const b = bones[i], t = m.init[i]; if (b && t) { b.position.copy(t.p); b.quaternion.copy(t.q); b.scale.copy(t.s); } });
+    const v = V().set(0, 0, 1).applyQuaternion(hd.q), ry = Q().setFromAxisAngle(UPV, face);
+    g.scale.setScalar(1.7 * k * r.size / m.h); g.position.set(0, 0, 0); g.rotation.set(0, Math.atan2(v.x, v.z) + face, 0); g.updateMatrixWorld(true);
+    const hb = bones[mp.head];
+    if (hb) {
+      g.position.add(hd.p.clone().sub(wp(hb)).addScaledVector(UPV, -.1 * k)); g.updateMatrixWorld(true);
+      setWorldQ(hb, hd.q.clone().multiply(ry).multiply(m.restQ[mp.head]));
+      if (a.hideHead) hb.scale.multiplyScalar(.001); hb.updateMatrixWorld(true);
+    }
+    [['hL', 'fL', hl], ['hR', 'fR', hr]].forEach(([hk, fk, st]) => {
+      const hand = bones[mp[hk]], fore = bones[mp[fk]]; if (!st || !hand) return;
+      if (fore) {
+        const now = wp(hand).sub(wp(fore)), to = st.p.clone().sub(wp(fore));
+        if (now.lengthSq() > 1e-10 && to.lengthSq() > 1e-10) setWorldQ(fore, Q().setFromUnitVectors(now.normalize(), to.normalize()).multiply(wq(fore)));
+      }
+      const i = mp[hk], fingers = m.dir[i], fix = fingers ? Q().setFromUnitVectors(fingers, V().set(0, 0, r.flip ? -1 : 1)) : Q();
+      setWorldQ(hand, st.q.clone().multiply(ry).multiply(fix).multiply(m.restQ[i]));
+      hand.position.copy(hand.parent.worldToLocal(st.p.clone())); hand.updateMatrixWorld(true);
+    });
+  }
+  const drive = (a, hd, hl, hr, k) => (a.rig && a.look.rig) ? driveRig(a, hd, hl, hr, k) : poseParts(a, hd, hl, hr, k);
+  // rigs for avatars are loaded off to the side, away from your editor
+  async function detached(x, name) {
+    const sel = aSel, before = M.length, frames = F.length;
+    if (x.recipe) buildRig(x.recipe, name); else if (x.files) await a3load(x.files); else throw new Error('Not a rig');
+    const m = M[before]; if (!m) throw new Error('Could not read that rig');
+    M.splice(before); A.sc.remove(m.help); m.bones.forEach(b => b.userData.mk.visible = false); if (M.length) row3d(M);
+    if (!frames) { F = []; cur = 0; }
+    if (sel) a3pick(sel); else { aSel = aAct = null; A.tc.detach(); }
+    m.g.traverse(o => { if (o.isMesh) o.frustumCulled = false; }); m.g.updateMatrixWorld(true);
+    m.h = Math.max(.05, new THREE.Box3().setFromObject(m.g).getSize(V()).y / m.g.scale.x);
+    m.restQ = m.bones.map(b => wq(b)); m.dir = m.bones.map(b => { const c = b.children.find(n => n.isBone); return c ? wp(c).sub(wp(b)).normalize() : null; });
+    return m;
+  }
+  function rigInst(data, name) { return new Promise((ok, no) => { chain = chain.then(async () => { try { ok(await detached(cloud.decode(data), name)); } catch (e) { no(e); } }); }); }
+  const layout = b => {
+    const hand = Q().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    poseParts(b, {p: V().set(0, .3, 0), q: Q()}, {p: V().set(-.26, -.38, 0), q: hand}, {p: V().set(.26, -.38, 0), q: hand}, 1);
+    b.root.rotation.y = Math.PI;
+  };
+  let me3d = null, myRig = null, myRigData = '', rigNote = '';
+  function showHead(v) {
+    if (!me3d) return; me3d.parts.head.visible = v;
+    if (me3d.rig && av.rig) { const i = av.rig.map.head, b = me3d.rig.bones[i], t = me3d.rig.init[i]; me3d.hideHead = !v; if (b && t) { b.scale.copy(t.s).multiplyScalar(v ? 1 : .001); b.updateMatrixWorld(true); } }
+  }
   function wearMine() {
-    dress(head, av, 'head');
-    hands.forEach(h => { if (h.model) dress(h.model, av, h.left ? 'left' : 'right'); });
-    if (dummy) ['head', 'left', 'right'].forEach(k => dress(dummy[k], av, k));
+    if (!A) return;
+    if (me3d) body.remove(me3d.root); me3d = buildBody(av); body.add(me3d.root);
+    if (av.rig && myRigData !== av.rig.data) {
+      const data = myRigData = av.rig.data; if (myRig) { A.sc.remove(myRig.g); myRig = null; }
+      rigInst(data, av.rig.name).then(m => { if (myRigData !== data) return; myRig = m; A.sc.add(m.g); me3d.rig = m; me3d.root.visible = false; showHead(false); redraw2(); }, e => { rigNote = 'Could not load that rig'; redraw2(); });
+    } else if (!av.rig && myRig) { A.sc.remove(myRig.g); myRig = null; myRigData = ''; }
+    me3d.rig = av.rig ? myRig : null; me3d.root.visible = !me3d.rig; showHead(false);
+  }
+  let dummy = null, saveTimer = 0;
+  function rebuildDummy() {
+    if (!dummy) { dummy = {all: new THREE.Group(), b: null}; pad.add(dummy.all); }
+    if (dummy.b) dummy.all.remove(dummy.b.root);
+    dummy.b = buildBody(av); layout(dummy.b); dummy.all.add(dummy.b.root); dummy.all.scale.setScalar(1.5); dummy.all.position.set(.82, .12, .05);
   }
   function keep() {
-    wearMine();
-    try { localStorage.setItem('meowdit-avatar', JSON.stringify(av)); } catch {}
-    if (me && cloud) cloud.putAvatar(av).catch(() => {});
+    wearMine(); rebuildDummy();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem('meowdit-avatar', JSON.stringify(av)); } catch {}
+      if (me && cloud) cloud.putAvatar(av).catch(() => {});
+      if (room && peer) send(whoAmI());
+    }, 1200);
   }
-  function makeDummy() {
-    const d = {all: new THREE.Group(), targets: []};
-    const solid = (r, opacity) => new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshStandardMaterial({transparent: opacity < 1, opacity}));
-    d.head = new THREE.Group(); const face = solid(.13, 1); face.userData.skinPart = true; d.head.add(face); d.head.position.set(.78, .14, .05); d.head.rotation.y = Math.PI;
-    d.targets.push([face, d.head, 'head']); d.all.add(d.head);
-    ['left', 'right'].forEach((k, i) => {
-      const g = d[k] = makeHand(k === 'left'), shell = solid(.055, .15); g.add(shell); g.position.set(.66 + i * .26, -.22, .05); g.rotation.x = Math.PI / 2;
-      d.targets.push([shell, g, k]); d.all.add(g);
+  function copyPart(from, to) {
+    const flip = new THREE.Matrix4().makeScale(-1, 1, 1);
+    const moved = av.acc.filter(a => a.on === from).map(a => {
+      const p = V(), q = Q(), s = V(); new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(flip).decompose(p, q, s);
+      return {...a, on: to, p: p.toArray(), q: q.toArray(), s: s.toArray()};
     });
-    Object.values(d).slice(2).forEach(g => g.scale.setScalar(1.6));
-    d.head.scale.setScalar(1.6); pad.add(d.all); return d;
+    av.acc = av.acc.filter(a => a.on !== to).concat(moved).slice(0, 40); av.cols[to] = av.cols[from]; keep();
   }
-  function go(to) { exitStudio(); viewing = null; screen = to; if (to === 'avatar') { if (!dummy) dummy = makeDummy(); wearMine(); } }
+
+  /* ---------- avatar inventory ---------- */
+  let wardrobe = [], wPage = 0, wNote = '', wSure = '', wBusy = false;
+  const LOCAL = 'meowdit-wardrobe', localList = () => { try { return JSON.parse(localStorage.getItem(LOCAL)) || []; } catch { return []; } };
+  async function wRefresh() { wardrobe = me && me.uid ? await cloud.avList() : localList().map(({data, ...r}) => r); }
+  async function wDo(fn) { if (wBusy) return; wBusy = true; wNote = 'Working...'; redraw2(); try { wNote = await fn() || ''; await wRefresh(); } catch (e) { wNote = e.message; } wBusy = false; redraw2(); }
+  const wSave = () => wDo(async () => {
+    const name = 'Avatar ' + (wardrobe.length + 1), data = JSON.stringify(av);
+    if (me && me.uid) await cloud.avSave(name, data); else { const l = localList(); l.push({id: Date.now().toString(36), name, at: Date.now(), data}); localStorage.setItem(LOCAL, JSON.stringify(l)); }
+    return 'Saved ' + name;
+  });
+  const wWear = x => wDo(async () => { const data = me && me.uid ? await cloud.avGet(x.id) : localList().find(v => v.id === x.id).data; av = clean(JSON.parse(data)); keep(); return 'Wearing ' + x.name; });
+  const wDel = x => wDo(async () => { if (me && me.uid) await cloud.avDel(x.id); else localStorage.setItem(LOCAL, JSON.stringify(localList().filter(v => v.id !== x.id))); wSure = ''; return 'Deleted'; });
+  function drawWardrobe(btn, text) {
+    text('Your avatars', 512, 40, 38); btn('Save current avatar', 262, 72, 500, 80, wSave, true);
+    const pages = Math.max(1, Math.ceil(wardrobe.length / 5)); wPage = Math.min(wPage, pages - 1);
+    wardrobe.slice(wPage * 5, wPage * 5 + 5).forEach((x, i) => {
+      const y = 170 + i * 80; text(String(x.name).slice(0, 22), 240, y + 34, 30);
+      btn('Wear', 470, y, 250, 70, () => wWear(x)); btn(wSure === x.id ? 'Sure?' : 'Delete', 740, y, 250, 70, () => { if (wSure !== x.id) wSure = x.id; else wDel(x); });
+    });
+    if (!wardrobe.length) text('No saved avatars yet', 512, 300, 30);
+    btn('Newer', 20, 590, 200, 62, () => wPage = Math.max(0, wPage - 1)); btn('Older', 804, 590, 200, 62, () => wPage++); text('Page ' + (wPage + 1) + ' of ' + pages, 512, 621, 26);
+    text(wNote || (me ? '' : 'Log in before entering VR to keep these on your account'), 512, 680, 26);
+    if (screen) btn('Back', 312, 705, 400, 55, () => go('avatar'));
+  }
+
+  /* ---------- rig avatar and bone mapping ---------- */
+  let rigPart = 'head', rigPage = 0, rigSaves = [];
+  function guess(names) {
+    const low = names.map(n => n.toLowerCase().replace(/^mixamorig[:_]?/, '')), L = n => /left|(^|[^a-z])l([^a-z]|$)/.test(n), R = n => /right|(^|[^a-z])r([^a-z]|$)/.test(n);
+    const f = (re, side) => low.findIndex(n => re.test(n) && (!side || side(n))), hand = side => f(/hand|wrist/, n => side(n) && !/finger|thumb|index|middle|ring|pinky/.test(n));
+    const chest = f(/chest|spine/);
+    return {head: f(/^head$|head(?!top|end)/), torso: chest >= 0 ? chest : f(/hips|pelvis/), fL: f(/(fore|lower).?arm/, L), fR: f(/(fore|lower).?arm/, R), hL: hand(L), hR: hand(R)};
+  }
+  async function useRig(name, source) {
+    rigNote = 'Loading...'; redraw2();
+    try {
+      const data = await source; if (!data) throw new Error('That save is empty'); if (data.length > 2.6e6) throw new Error('Too big for an avatar (about 1.8 MB limit)');
+      const m = await rigInst(data, name); if (myRig) A.sc.remove(myRig.g);
+      myRig = m; myRigData = data; A.sc.add(m.g); m.g.visible = true;
+      av.rig = {name: String(name).slice(0, 30), data, map: guess(m.bones.map(b => b.name)), flip: false, size: 1}; rigNote = ''; rigPage = 0; keep();
+    } catch (e) { rigNote = e.message; }
+    redraw2();
+  }
+  function drawRig(btn, text) {
+    const r = av.rig, names = myRig && r ? myRig.bones.map(b => b.name) : null;
+    if (!r) {
+      text('Rig avatar', 512, 40, 40); text('Pick a rig to wear as your avatar', 512, 90, 28);
+      if (aAct) btn('Use the rig in the scene: ' + aAct.name.slice(0, 18), 20, 120, 984, 66, () => useRig(aAct.name, cloud.encode(aAct)));
+      const mine = rigSaves.filter(x => x.kind === 'rig'); rigPage = Math.min(rigPage, Math.max(0, Math.ceil(mine.length / 5) - 1));
+      mine.slice(rigPage * 5, rigPage * 5 + 5).forEach((x, i) => btn(String(x.name || x.rig).slice(0, 30), 20, 200 + i * 72, 984, 62, () => useRig(x.name || x.rig, cloud.rawData(x.id))));
+      if (!mine.length && !aAct) text(me ? 'Save a rig first, or load one before entering VR' : 'Log in to use your saved rigs', 512, 330, 28);
+      btn('Previous', 20, 590, 300, 60, () => rigPage = Math.max(0, rigPage - 1)); btn('Next', 704, 590, 300, 60, () => rigPage++);
+      text(rigNote, 512, 680, 26); btn('Back', 312, 700, 400, 56, () => go('avatar')); return;
+    }
+    PARTS.forEach((k, i) => { const n = r.map[k]; btn(LABEL[k] + ': ' + (names && n >= 0 && names[n] ? names[n].slice(0, 12) : 'none'), 20, 55 + i * 76, 400, 66, () => { rigPart = k; rigPage = 0; }, rigPart === k); });
+    btn('Auto-detect', 20, 520, 195, 62, () => { if (names) { r.map = guess(names); keep(); } }); btn(r.flip ? 'Faces -Z' : 'Faces +Z', 225, 520, 195, 62, () => { r.flip = !r.flip; keep(); });
+    btn('Smaller', 20, 590, 195, 62, () => { r.size = Math.max(.3, r.size * .9); keep(); }); btn('Bigger', 225, 590, 195, 62, () => { r.size = Math.min(3, r.size * 1.1); keep(); });
+    text('Bone for ' + LABEL[rigPart], 720, 78, 30);
+    if (!names) text('Loading rig...', 720, 300, 30);
+    else {
+      const list = [-1, ...names.keys()];
+      list.slice(rigPage * 14, rigPage * 14 + 14).forEach((i, n) => btn(i < 0 ? '(none)' : names[i].slice(0, 15), 440 + (n % 2) * 285, 105 + Math.floor(n / 2) * 62, 275, 54, () => { r.map[rigPart] = i; keep(); }, r.map[rigPart] === i));
+      btn('Previous', 440, 550, 275, 60, () => rigPage = Math.max(0, rigPage - 1)); btn('Next', 725, 550, 275, 60, () => rigPage = Math.min(Math.ceil(list.length / 14) - 1, rigPage + 1));
+    }
+    text(rigNote || 'Pick a body part, then its bone', 720, 640, 24);
+    btn('Remove rig', 440, 670, 275, 62, () => { av.rig = null; keep(); }); btn('Done', 725, 670, 275, 62, () => go('avatar'), true);
+  }
+
+  let brush = '#e5484d';
+  addEventListener('meowdit-avatar', () => { try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {} if (rig) wearMine(); });
+  function go(to) { exitStudio(); viewing = null; hub = null; screen = to; if (to === 'avatar') rebuildDummy(); if (to === 'rigmap' && me) cloud.list().then(l => { rigSaves = l; redraw2(); }, () => {}); }
   function picker(g, x, y, now, use) {
     const [r, gr, b] = [1, 3, 5].map(i => parseInt(now.slice(i, i + 2), 16) / 255), v = Math.max(r, gr, b), d = v - Math.min(r, gr, b);
     const h = !d ? 0 : ((v === r ? (gr - b) / d : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4) / 6 + 1) % 1, sat = v ? d / v : 0;
@@ -1241,12 +1415,13 @@ addEventListener('load', () => {
   }
   function drawScreen(g, btn, text) {
     const sw = (c, x, y, act) => { btn('', x, y, 100, 80, act); g.fillStyle = c; g.fillRect(x + 8, y + 8, 84, 64); };
-    if (menu === 'settings') drawSettings(btn, text);
+    if (menu === 'rigmap') drawRig(btn, text);
+    else if (menu === 'settings') drawSettings(btn, text);
     else if (menu === 'people') { if (viewing) drawViewing(g, btn, text); else drawPeople(g, btn, text); }
     else if (menu === 'main') {
       text('Meowdit', 512, 60, 70); text('Pick your colour', 512, 130);
-      picker(g, 336, 155, av.head, c => { av.head = av.hands = c; keep(); });
-      g.fillStyle = av.head; g.fillRect(720, 265, 110, 80);
+      picker(g, 336, 155, av.cols.head, c => { PARTS.forEach(k => av.cols[k] = c); keep(); });
+      g.fillStyle = av.cols.head; g.fillRect(720, 265, 110, 80);
       btn('Single player', 62, 475, 440, 135, () => { leave(); go(null); }); btn('Multiplayer', 522, 475, 440, 135, () => { leave(); go('code'); });
       btn('Profile', 62, 630, 290, 110, () => { ptab = 'profile'; editing = null; go('avatar'); });
       btn('People', 367, 630, 290, 110, () => { viewing = null; peopleNote = ''; refreshSocial(); go('people'); }); btn('Settings', 672, 630, 290, 110, () => go('settings'));
@@ -1256,15 +1431,17 @@ addEventListener('load', () => {
       dummy.all.visible = ptab === 'avatar';
       if (!editing) [['profile', 'Profile'], ['avatar', 'Avatar']].forEach(([k, s], i) => btn(s, 20 + i * 498, 6, 486, 48, () => ptab = k, ptab === k));
       if (ptab === 'profile') return drawProfileTab(g, btn, text);
-      if (part === 'acc') part = 'head';
-      
-      [['head', 'Paint head'], ['hands', 'Paint hands']].forEach(([k, s], i) => btn(s, 20 + i * 498, 60, 486, 70, () => part = k, part === k));
-      const use = c => { av[part] = c; keep(); };
-      picker(g, 20, 150, av[part], use);
-      SW.forEach((c, i) => sw(c, 400 + (i % 4) * 155, 160 + Math.floor(i / 4) * 95, () => use(c)));
-      g.fillStyle = av[part]; g.fillRect(400, 370, 565, 60);
-      btn('Build accessories', 62, 500, 900, 120, enterStudio);
-      btn('Remove all accessories', 62, 650, 440, 85, () => { av.acc = []; keep(); }); btn('Done', 522, 650, 440, 85, () => go('main'), true);
+      if (!PARTS.includes(part)) part = 'head';
+      PARTS.forEach((k, i) => btn(LABEL[k], 20 + (i % 3) * 332, 58 + Math.floor(i / 3) * 62, 320, 54, () => part = k, part === k));
+      const use = c => { av.cols[part] = c; keep(); };
+      picker(g, 20, 190, av.cols[part], use);
+      SW.forEach((c, i) => sw(c, 400 + (i % 4) * 155, 200 + Math.floor(i / 4) * 95, () => use(c)));
+      g.fillStyle = av.cols[part]; g.fillRect(400, 395, 565, 50);
+      const row = (y, list) => list.forEach(([t, act, on], i) => btn(t, 20 + i * 332, y, 320, 52, act, on));
+      row(515, [[av.hs === 'model' ? 'Hands: detailed' : 'Hands: blocky', () => { av.hs = av.hs === 'model' ? 'block' : 'model'; keep(); }], ['Copy hand L to R', () => copyPart('hL', 'hR')], ['Copy hand R to L', () => copyPart('hR', 'hL')]]);
+      row(577, [['Copy forearm L to R', () => copyPart('fL', 'fR')], ['Copy forearm R to L', () => copyPart('fR', 'fL')], [av.rig ? 'Rig avatar: on' : 'Rig avatar', () => go('rigmap'), !!av.rig]]);
+      btn('Build accessories', 20, 639, 486, 56, enterStudio); btn('My avatars', 518, 639, 486, 56, () => go('avatars'));
+      btn('Remove accessories', 20, 701, 486, 56, () => { av.acc = []; keep(); }); btn('Done', 518, 701, 486, 56, () => go('main'), true);
     }
   }
   function toggleMirror() {
@@ -1280,9 +1457,9 @@ addEventListener('load', () => {
     if (!mirror) return;
     const {g, rt, view} = mirror, at = V().setFromMatrixPosition(A.cam.matrixWorld), shown = pad.visible;
     view.position.copy(g.position); view.lookAt(at.x, at.y - .2 * S(), at.z);
-    g.visible = pad.visible = false; head.visible = true;
+    g.visible = pad.visible = false; showHead(true);
     A.r.xr.enabled = false; A.r.setRenderTarget(rt); A.r.render(A.sc, view); A.r.setRenderTarget(null); A.r.xr.enabled = true;
-    g.visible = true; pad.visible = shown; head.visible = false;
+    g.visible = true; pad.visible = shown; showHead(false);
   }
 
   /* ---------- ownership, shared rigs, avatar studio ---------- */
@@ -1304,12 +1481,7 @@ addEventListener('load', () => {
   }
   // another player's rig is shown in the world but kept out of your editor
   async function buildTheirs(e) {
-    const x = cloud.decode(e.msg.data), sel = aSel, before = M.length, frames = F.length;
-    if (x.recipe) buildRig(x.recipe, e.msg.name); else if (x.files) await a3load(x.files); else return;
-    const m = M[before]; if (!m) return;
-    M.splice(before); A.sc.remove(m.help); m.bones.forEach(b => b.userData.mk.visible = false);
-    if (!frames) { F = []; cur = 0; }
-    if (sel) a3pick(sel); else { aSel = aAct = null; A.tc.detach(); }
+    const m = await detached(cloud.decode(e.msg.data), e.msg.name);
     if (theirs.get(e.msg.id) !== e) { A.sc.remove(m.g); return; }
     e.m = m; applyRig(e);
   }
@@ -1335,25 +1507,23 @@ addEventListener('load', () => {
     a3remove(m); A.sc.add(maker, jg);
   }
   function enterStudio() {
-    const d = makeDummy(), stash = [...maker.children], old = history;
-    A.sc.add(d.all); d.all.scale.setScalar(1.5); d.all.position.set(0, .5, 1).addScaledVector(new THREE.Vector3(.78, .14, .05), -1.5);
-    d.targets.forEach(t => t[0].material.opacity === 1 || (t[0].visible = false));
-    ['head', 'left', 'right'].forEach(k => dress(d[k], {...av, acc: []}, k)); d.all.updateMatrixWorld(true);
+    const b = buildBody({...av, acc: []}), all = new THREE.Group(), stash = [...maker.children], old = history;
+    layout(b); all.add(b.root); all.scale.setScalar(1.6); all.position.set(0, .45, 1.1); A.sc.add(all); all.updateMatrixWorld(true);
     stash.forEach(o => maker.remove(o)); history = []; props.visible = jg.visible = false;
     av.acc.forEach(a => {
       const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
       Object.assign(o.userData, {kind: a.k, pts: a.pts, r: a.r});
-      new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(d[a.on].matrixWorld).decompose(o.position, o.quaternion, o.scale);
+      new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(b.parts[a.on].matrixWorld).decompose(o.position, o.quaternion, o.scale);
       maker.add(o);
     });
-    studio = {d, stash, old}; screen = null; page = 1; tool = 'box'; mode = 'pen'; note2 = 'Build on the model, then press Save avatar';
+    studio = {d: {all, parts: b.parts}, stash, old}; screen = null; page = 1; tool = 'box'; mode = 'pen'; note2 = 'Build on the model, then press Save avatar';
   }
   function exitStudio() {
     if (!studio) return;
     penUp(); const {d, stash, old} = studio; d.all.updateMatrixWorld(true); maker.updateMatrixWorld(true);
     av.acc = maker.children.filter(o => SHAPES.includes(o.userData.kind)).map(o => {
-      const at = wp(o), on = ['head', 'left', 'right'].sort((a, b) => wp(d[a]).distanceTo(at) - wp(d[b]).distanceTo(at))[0];
-      const p = V(), q = Q(), s = V(); new THREE.Matrix4().copy(d[on].matrixWorld).invert().multiply(o.matrixWorld).decompose(p, q, s);
+      const at = wp(o), on = PARTS.slice().sort((a, b) => wp(d.parts[a]).distanceTo(at) - wp(d.parts[b]).distanceTo(at))[0];
+      const p = V(), q = Q(), s = V(); new THREE.Matrix4().copy(d.parts[on].matrixWorld).invert().multiply(o.matrixWorld).decompose(p, q, s);
       return {on, m: o.material.userData.m, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r};
     }).slice(0, 40);
     A.sc.remove(d.all); [...maker.children].forEach(o => maker.remove(o)); stash.forEach(o => maker.add(o));
@@ -1418,6 +1588,15 @@ addEventListener('load', () => {
   /* ---------- settings, people, publishing ---------- */
   let prefs = {turn: false, smooth: false}; try { prefs = {...prefs, ...JSON.parse(localStorage.getItem('meowdit-prefs'))}; } catch {}
   const setPref = (k, v) => { prefs[k] = v; try { localStorage.setItem('meowdit-prefs', JSON.stringify(prefs)); } catch {} };
+  const HUB = ['frames', 'saves', 'mode', 'maker', 'more', 'avatars'], TABS = [['frames', 'Frames'], ['saves', 'Saves'], ['mode', 'Mode'], ['build', 'Build'], ['scene', 'Scene'], ['room', 'Room'], ['avatars', 'Avatars'], ['more', 'More']];
+  let hub = null, barHot = [];
+  const tabMenu = t => ({build: 'maker', scene: 'maker', room: 'maker'}[t] || t);
+  const openTab = t => { hub = hub === (studio && t !== 'build' ? 'more' : t) ? null : (studio && t !== 'build' ? 'more' : t); };
+  const pickTab = t => { hub = t; if (tabMenu(t) === 'maker') page = {build: 1, scene: 2, room: 3}[t]; };
+  function zoneAt(p) {
+    const hubby = HUB.includes(menu) && !screen, x = p.uv.x * 1024, ry = (1 - p.uv.y) * 838, inBar = hubby && ry < 66, y = inBar ? ry : ry - (hubby ? 70 : 35);
+    return {x, y, z: (inBar ? barHot : hot).find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h)};
+  }
   let turned = false;
   function turn(R, dt) {
     if (!prefs.turn || !R) return;
@@ -1436,7 +1615,7 @@ addEventListener('load', () => {
   function applyHidden() {
     others.forEach((a, id) => {
       const d = cards.get(id), off = hidden(d && d.uid);
-      a.head.visible = !off; if (a.tag) a.tag.visible = !off; if (off) a.left.visible = a.right.visible = false;
+      a.root.visible = !off && !(a.rig && a.look.rig); if (a.rig) a.rig.g.visible = !off; if (a.tag) a.tag.visible = !off;
       [...maker.children, ...props.children].forEach(o => { if (o.userData.owner === id) o.visible = !off; });
       theirs.forEach(e => { if (e.owner === id && e.m) e.m.g.visible = !off; });
     });
@@ -1520,7 +1699,7 @@ addEventListener('load', () => {
     const screenMesh = new THREE.Mesh(new THREE.PlaneGeometry(.24, .18), new THREE.MeshBasicMaterial({map: rt.texture, side: THREE.DoubleSide}));
     screenMesh.position.set(0, .14, -.05); view.position.z = -.12; right.aim.add(screenMesh, view);
     photo = {item, rt, view, screenMesh, shoot: false};
-    return 'Let go of X, aim at your rig, pull the right trigger';
+    hub = null; return 'Aim at your rig and pull the right trigger';
   }
   function stopPhoto() { if (!photo) return; const p = photo; photo = null; p.screenMesh.parent.remove(p.screenMesh); p.view.parent.remove(p.view); p.rt.dispose(); }
   function renderPhoto() {
@@ -1554,8 +1733,8 @@ addEventListener('load', () => {
   function round(g, x, y, w, h, r) { r = Math.min(r, h / 2, w / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function draw() {
     const g = cv.getContext('2d'); hot = [];
-    const bg = g.createLinearGradient(0, 0, 0, 768); bg.addColorStop(0, '#262a45'); bg.addColorStop(1, '#12131f');
-    g.clearRect(0, 0, 1024, 768); g.fillStyle = bg; round(g, 2, 2, 1020, 764, 36); g.fill(); g.strokeStyle = '#8b7bff'; g.lineWidth = 4; g.stroke(); g.textBaseline = 'middle'; g.textAlign = 'center';
+    const bg = g.createLinearGradient(0, 0, 0, 838); bg.addColorStop(0, '#262a45'); bg.addColorStop(1, '#12131f');
+    g.clearRect(0, 0, 1024, 838); g.fillStyle = bg; round(g, 2, 2, 1020, 834, 36); g.fill(); g.strokeStyle = '#8b7bff'; g.lineWidth = 4; g.stroke(); g.textBaseline = 'middle'; g.textAlign = 'center';
     const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = '600 ' + size + 'px system-ui'; g.fillText(s, x, y); };
     const btn = (s, x, y, w, h, act, on) => {
       const lit = hover === x + ',' + y;
@@ -1563,9 +1742,18 @@ addEventListener('load', () => {
       g.strokeStyle = lit ? '#fff' : 'rgba(255,255,255,.12)'; g.lineWidth = lit ? 4 : 2; g.stroke();
       text(s, x + w / 2, y + h / 2, Math.min(32, h * .5)); hot.push({x, y, w, h, act});
     };
-    const tabs = () => (studio ? [] : ['Build', 'Scene', 'Room']).forEach((t, i) => btn('Page ' + (i + 1) + ': ' + t, 20 + i * 332, 10, 320, 60, () => page = i + 1, page === i + 1));
-    if (['main', 'avatar', 'code', 'people', 'settings'].includes(menu)) drawScreen(g, btn, text);
+    const tabs = () => {};
+    const isHub = HUB.includes(menu) && !screen, nowTab = menu === 'maker' ? ['build', 'scene', 'room'][page - 1] : menu;
+    if (isHub) {
+      const n0 = hot.length;
+      (studio ? [['build', 'Build'], ['more', 'More']] : TABS).forEach(([t, s], i) => btn(s, 14 + i * 114, 8, 108, 52, () => pickTab(t), nowTab === t));
+      btn('✕', 930, 8, 76, 52, () => hub = null);
+      barHot = hot.splice(n0);
+    }
+    g.save(); g.translate(0, isHub ? 70 : 35);
+    if (['main', 'avatar', 'code', 'people', 'settings', 'rigmap'].includes(menu)) drawScreen(g, btn, text);
     else if (menu === 'profile') { if (viewing) drawViewing(g, btn, text); }
+    else if (menu === 'avatars') drawWardrobe(btn, text);
     else if (menu === 'saves') drawSaves(btn, text);
     else if (menu === 'maker' && page === 3) { tabs(); drawRoom(btn, text); }
     else if (menu === 'maker' && matOpen) {
@@ -1579,7 +1767,7 @@ addEventListener('load', () => {
         : [['cam','Camera'],['spot','Spotlight'],['bulb','Lamp'],['grab','Grab'],['paint','Paint'],['clone','Clone'],['delete','Delete']];
       const cols = page === 1 ? 5 : 4, cell = (i, s, act, on) => btn(s, 20 + (i % cols) * (996 / cols), 85 + Math.floor(i / cols) * 85, 996 / cols - 12, 75, act, on);
       if (studio) list.splice(list.findIndex(x => x[0] === 'joint'), 1, ['ring', 'Ring']);
-      list.forEach(([t, s], i) => cell(i, s, () => { tool = t; mode = 'pen'; note2 = ''; }, mode === 'pen' && tool === t));
+      list.forEach(([t, s], i) => cell(i, s, () => { tool = t; mode = 'pen'; note2 = ''; hub = null; }, mode === 'pen' && tool === t));
       if (page === 1) cell(13, studio ? 'Save avatar' : 'Finish rig', studio ? () => go('main') : finishRig); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
       // colour wheel and brightness bar
       g.drawImage(wheel(), 20, 345);
@@ -1597,8 +1785,27 @@ addEventListener('load', () => {
     } else if (menu === 'mode') {
       text('Point and pull the trigger to choose', 512, 60);
       [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free Move'], ['pose', 'Pose']].forEach(([m, s], i) =>
-        btn(s, 62 + (i % 2) * 460, 110 + Math.floor(i / 2) * 190, 440, 170, () => mode = m, mode === m));
+        btn(s, 62 + (i % 2) * 460, 110 + Math.floor(i / 2) * 190, 440, 170, () => { mode = m; hub = null; }, mode === m));
       text('Pose: hold trigger on a joint and move. No stretching.', 512, 700);
+    } else if (menu === 'more') {
+      btn('Reset size and place', 20, 40, 318, 90, goHome);
+      btn(sureBones && sureBones === aAct ? 'Sure? Remove' : 'Remove bones', 350, 40, 324, 90, () => {
+        if (!aAct) return;
+        if (sureBones !== aAct) { sureBones = aAct; return; }
+        release(); if (playing) tlplay(); unrig(aAct); sureBones = null;
+      }, !!sureBones && sureBones === aAct);
+      btn('Exit VR to load', 686, 150, 318, 90, () => A.r.xr.getSession().end());
+      btn(prefs.turn ? 'Turning: On' : 'Turning: Off', 20, 260, 486, 90, () => setPref('turn', !prefs.turn), prefs.turn);
+      btn(prefs.smooth ? 'Smooth turn' : 'Snap turn', 518, 260, 486, 90, () => setPref('smooth', !prefs.smooth));
+      ['A: frames   B: build   X: saves   Y: modes (tap to open, tap again to close)', 'Rotate / Move / Scale: point at a joint, hold the trigger', 'Rotate: twist your wrist.  Scale: raise or lower your hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Grip: pull to fly.  Both grips: bring together to grow, apart to shrink', 'Turning uses the right stick once it is switched on']
+      .forEach((s, i) => text(s, 512, 400 + i * 40, 24));
+      const rigName = aAct ? aAct.name.slice(0, 14) : '';
+      btn(!aAct ? 'No rig to delete' : sureRig === aAct ? 'Sure? Delete' : 'Delete ' + rigName, 686, 40, 318, 90, () => {
+        if (!aAct) return;
+        if (sureRig !== aAct) { sureRig = aAct; return; }
+        release(); a3remove(aAct); sureRig = null;
+      }, !!aAct && sureRig === aAct);
+      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 150, 318, 90, toggleMirror, !!mirror); btn('Main menu', 350, 150, 324, 90, () => { leave(); go('main'); });
     } else {
       text(F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : 'No model loaded', 512, 40, 36);
       const first = Math.max(0, Math.min(cur - 3, F.length - 8));
@@ -1606,24 +1813,9 @@ addEventListener('load', () => {
       const row = (list, y) => list.forEach(([s, act], i) => btn(s, 20 + i * 249, y, 237, 90, act));
       row([['Previous', () => goFrame(cur - 1)], ['Next', () => goFrame(cur + 1)], ['+ Frame', () => $('#tladd').click()], ['Delete frame', () => $('#tldel').click()]], 190);
       row([[playing ? 'Stop' : 'Play', () => { t0 = performance.now(); tlplay(); }], ['Undo', h3undo], ['Redo', h3redo], ['Reset pose', () => $('#a3ra').click()]], 295);
-      btn('Reset size and place', 20, 400, 318, 80, goHome);
-      btn(sureBones && sureBones === aAct ? 'Sure? Remove' : 'Remove bones', 350, 400, 324, 80, () => {
-        if (!aAct) return;
-        if (sureBones !== aAct) { sureBones = aAct; return; }
-        release(); if (playing) tlplay(); unrig(aAct); sureBones = null;
-      }, !!sureBones && sureBones === aAct);
-      btn('Exit VR to load', 686, 400, 318, 80, () => A.r.xr.getSession().end());
-      ['Hold A: this menu. Hold X: save and load', 'Hold B: maker pen. Hold Y: Rotate, Move, Scale, Free Move, Pose', 'Rotate / Move / Scale: point at a joint, hold trigger', 'Rotate: twist wrist. Scale: raise or lower hand', 'Free Move: touch a joint. Trigger bends, grip drags', 'Grip: pull to fly. Both grips: shrink, grow, turn']
-        .forEach((s, i) => text(s, 512, 625 + i * 26, 22));
-      const rigName = aAct ? aAct.name.slice(0, 14) : '';
-      btn(!aAct ? 'No rig to delete' : sureRig === aAct ? 'Sure? Delete' : 'Delete ' + rigName, 350, 505, 324, 85, () => {
-        if (!aAct) return;
-        if (sureRig !== aAct) { sureRig = aAct; return; }
-        release(); a3remove(aAct); sureRig = null;
-      }, !!aAct && sureRig === aAct);
-      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 505, 318, 85, toggleMirror, !!mirror); btn('Main menu', 686, 505, 318, 85, () => { leave(); go('main'); });
+      text('Tap A, B, X or Y to open this menu, and tap it again to close', 512, 430, 26);
     }
-    tex.needsUpdate = true;
+    g.restore(); tex.needsUpdate = true;
   }
   let pubs = {}, saves = [], savePage = 0, saveNote = '', sure = '', busy = false;
   const redrawSaves = () => { if (menu === 'saves') draw(); };
@@ -1662,8 +1854,11 @@ addEventListener('load', () => {
   }
   function showMenu(kind) {
     if (kind === menu) return;
+    const stay = HUB.includes(menu) && HUB.includes(kind);
     menu = kind; sureRig = null; sureBones = null; pad.visible = !!kind; if (dummy) dummy.all.visible = kind === 'avatar'; if (!kind) return;
     if (kind === 'saves') { sure = ''; if (me && !busy) job(async () => ''); }
+    if (kind === 'avatars') wRefresh().then(redraw2, () => {});
+    if (stay) { draw(); return; }
     const e = A.cam.matrixWorld.elements, head = V().setFromMatrixPosition(A.cam.matrixWorld);
     const fwd = new THREE.Vector3(-e[8], 0, -e[10]).normalize();
     pad.position.copy(head).addScaledVector(fwd, 1.1 * S()); pad.position.y -= .15 * S(); pad.scale.setScalar(S()); pad.lookAt(head); draw();
@@ -1788,27 +1983,20 @@ addEventListener('load', () => {
     return root;
   }
   function moveHand(h, b) {
-    const left = h.src.handedness === 'left';
-    if (!h.model || h.left !== left) {
-      if (h.model) rig.remove(h.model);
-      try { h.model = makeHand(left); h.left = left; rig.add(h.model); } catch (e) { console.error('Hand model failed', e); h.model = new THREE.Group(); h.model.pose = () => {}; h.left = left; h.dot.scale.setScalar(2.5); h.plain = true; rig.add(h.model); }
-      dress(h.model, av, left ? 'left' : 'right');
-    }
+    if (!h.model) { h.model = new THREE.Group(); rig.add(h.model); }
     h.model.position.copy(h.grip.position); h.model.quaternion.copy(h.aim.quaternion);
     const value = i => b[i] ? b[i].value : 0, touched = i => !!(b[i] && b[i].touched);
     const squeeze = value(1), thumb = [3, 4, 5].some(touched) ? .8 : squeeze * .6;
-    h.model.pose(h.curl = {thumb, index: Math.max(value(0), touched(0) ? .15 : 0), middle: squeeze, ring: squeeze, pinky: squeeze}, .35);
+    h.curl = {thumb, index: Math.max(value(0), touched(0) ? .15 : 0), middle: squeeze, ring: squeeze, pinky: squeeze};
   }
 
-  /* ---------- head ---------- */
-  const body = new THREE.Group(), head = new THREE.Group();
-  head.add(new THREE.Mesh(new THREE.SphereGeometry(.13, 32, 20), new THREE.MeshStandardMaterial({color: 0xffffff, roughness: .6})));
-  head.children[0].userData.skinPart = true;
-  body.add(head); head.visible = false; // hidden from your own eyes, shown to scene cameras
+  /* ---------- you ---------- */
+  const body = new THREE.Group();
   function placeBody() {
-    const e = A.cam.matrixWorld.elements;
-    body.position.setFromMatrixPosition(A.cam.matrixWorld); body.scale.setScalar(S());
-    body.rotation.y = Math.atan2(e[8], e[10]);
+    if (!me3d) return;
+    const hd = {p: V().setFromMatrixPosition(A.cam.matrixWorld), q: Q().setFromRotationMatrix(new THREE.Matrix4().extractRotation(A.cam.matrixWorld))};
+    const st = s => { const h = hands.find(x => x.src && x.src.handedness === s && x.src.gamepad && x.model); return h && {p: wp(h.model), q: wq(h.model), curl: h.curl}; };
+    drive(me3d, hd, st('left'), st('right'), S());
   }
 
   /* ---------- hands and frame loop ---------- */
@@ -1827,7 +2015,7 @@ addEventListener('load', () => {
       const s = h.src; h.ray.visible = h.cursor.visible = false; if (h.model) h.model.visible = !!s; h.dot.visible = false; if (!s || !s.gamepad) return;
       const b = s.gamepad.buttons, down = i => !!(b[i] && b[i].pressed);
       moveHand(h, b);
-      input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5), x: s.gamepad.axes[2] || 0};
+      input[s.handedness] = {h, trigger: down(0), grip: down(1), a: down(4), b: down(5), x: s.gamepad.axes[2] || 0, menu: down(6), stick: down(3)};
     });
     const R = input.right, L = input.left, hit = (side, v) => input[side] && input[side][v] && !(prev[side] || {})[v];
     if (screen === 'code' && room) go(null);
@@ -1836,7 +2024,9 @@ addEventListener('load', () => {
     if (photo && !menu && !screen && hit('right', 'trigger')) photo.shoot = true;
     const wasViewing = viewing;
     if (!screen && !menu && !drag && !act && !photo) Object.entries(input).forEach(([side, i]) => { const id = hit(side, 'trigger') && aimedTag(i.h); if (id) { const d = cards.get(id); viewing = {peer: id, uid: d.uid, name: d.name, pic: d.pic, av: d.av}; refreshSocial(); sureKick = kickNote = ''; } });
-    const want = screen ? (++ticks > 5 ? screen : null) : R && R.a ? 'frames' : L && L.a ? 'saves' : R && R.b ? 'maker' : L && L.b ? 'mode' : viewing ? 'profile' : null;
+    if (screen) hub = null;
+    else { if (hit('right', 'a')) openTab('frames'); if (hit('right', 'b')) openTab('build'); if (hit('left', 'a')) openTab('saves'); if (hit('left', 'b')) openTab('mode'); if (hit('left', 'menu') || hit('left', 'stick')) openTab('avatars'); if (hit('right', 'b') || hit('left', 'b')) { if (hub === 'build') page = 1; } }
+    const want = screen ? (++ticks > 5 ? screen : null) : hub ? tabMenu(hub) : viewing ? 'profile' : null;
     if (want) { release(); penUp(); }
     showMenu(want);
     // the hand that last pulled its trigger (or grabbed a joint) holds the tool
@@ -1850,10 +2040,10 @@ addEventListener('load', () => {
       if (!i.h.ray) return;
       const p = point(i.h, i.h);
       if (menu && p && hit(side, 'trigger') && viewing === wasViewing) {
-        const x = p.uv.x * 1024, y = (1 - p.uv.y) * 768, z = hot.find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h);
+        const {x, y, z} = zoneAt(p);
         if (z) { z.act(x, y); if (A.r.xr.isPresenting) draw(); }
       }
-      if (menu && p) { const hx = p.uv.x * 1024, hy = (1 - p.uv.y) * 768, z = hot.find(z => hx >= z.x && hx <= z.x + z.w && hy >= z.y && hy <= z.y + z.h); if (z) over = z.x + ',' + z.y; }
+      if (menu && p) { const q = zoneAt(p); if (q.z) over = q.z.x + ',' + q.z.y; }
       const near = (mode === 'free' || mode === 'pose') && touching(wp(i.h.grip));
       i.h.dot.visible = !!near || !!i.h.plain; i.h.dot.material.color.set(near ? 0x55ff88 : 0xf2c49b);
     });
@@ -1874,7 +2064,7 @@ addEventListener('load', () => {
       }
       if (drag) { if (c[drag.button]) apply(c.h); else release(); }
     }
-    prev = {left: L && {trigger: L.trigger, grip: L.grip}, right: R && {trigger: R.trigger, grip: R.grip}};
+    prev = {left: L && {trigger: L.trigger, grip: L.grip, a: L.a, b: L.b, menu: L.menu, stick: L.stick}, right: R && {trigger: R.trigger, grip: R.grip, a: R.a, b: R.b}};
     if (playing) {
       const n = F.length, pos = ((now - t0) / 1000 * +$('#tlfps').value) % n, i = Math.max(0, Math.floor(pos));
       M.forEach(m => setPose(m, poseOf(F[i], m), poseOf(F[(i + 1) % n], m), $('#tween').checked ? pos - i : 0));
@@ -1883,7 +2073,7 @@ addEventListener('load', () => {
     if (menu && over !== hover) { hover = over; draw(); }
     netTick(now, input);
     A.tc.visible = false;
-    head.visible = true; renderCams(); head.visible = false;
+    showHead(true); renderCams(); showHead(false);
     renderMirror(); renderPhoto();
     A.r.render(A.sc, A.cam);
   }
@@ -1893,7 +2083,7 @@ addEventListener('load', () => {
     try {
       const s = await navigator.xr.requestSession('immersive-vr', {optionalFeatures: ['local-floor']});
       s.addEventListener('end', () => {
-        release(); penUp(); stopPhoto(); exitStudio(); if (mirror) toggleMirror(); screen = null; if (playing) tlplay(); showMenu(null);
+        release(); penUp(); stopPhoto(); exitStudio(); hub = null; if (mirror) toggleMirror(); screen = null; if (playing) tlplay(); showMenu(null);
         A.r.setAnimationLoop(null); A.sc.remove(body, rig, rig.userData.floor, pad); rig.remove(A.cam);
         view3d(A, M.length); A.cam.scale.set(1, 1, 1); A.cam.updateProjectionMatrix(); a3show($('#a3show').checked);
         start.hidden = false; F.forEach(f => f.dirty = true); thSoon(200);
