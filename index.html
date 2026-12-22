@@ -178,6 +178,7 @@ button.on:hover,button.go:hover:not(:disabled){background:var(--acch)}
   <h1>Meowdit</h1>
 </nav>
 <section id="a3">
+  <button type="button" onclick="document.getElementById('phin').click()">Import photos</button><input type="file" id="phin" accept="image/*" multiple hidden onchange="addPhotos([...this.files]);this.value=''">
   <div id="a3drop" role="button" tabindex="0"><b>Drop rigged 3D models here</b><span>.glb, .gltf or .fbx files with a skeleton. Add as many as you like. If a model uses separate texture pictures, add those with it.</span></div>
   <div id="a3ws" hidden="">
     <div id="a3top" class="p3" style="--thh: 30px; --tw: 44px;">
@@ -409,6 +410,7 @@ function a3register(obj, bones, name, ext, g) {
 }
 async function a3load(files) {
   const A = a3init(); if (!A) return amsg('The 3D tools could not load. Check your connection and reload the page.');
+  if (files.length && files.every(f => f.type.startsWith('image/'))) return addPhotos(files);
   if (!files.some(isModel)) return amsg('Choose a rigged model (.glb, .gltf or .fbx). Texture pictures go in together with the model.');
   const all = files, mgr = texMgr(files); files = files.filter(isModel);
   let msg = '', last = null;
@@ -757,8 +759,12 @@ let me = null, cloud;
   const card = () => rtdb('public/' + me.uid, 'PATCH', {name: me.name, lname: me.name.toLowerCase(), pic: me.pic || ''});
   cloud = {
     share: card,
+    modes: async () => Object.entries(await rtdb('gamemodes') || {}).map(([id, x]) => ({id, ...x})).sort((a, b) => b.at - a.at),
+    modeGet: id => rtdb('gamemodedata/' + id),
+    async modeSave(id, info, data) { await rtdb('gamemodedata/' + id, 'PUT', data); await rtdb('gamemodes/' + id, 'PUT', {...info, at: Date.now()}); },
+    async modeDel(id) { await rtdb('gamemodes/' + id, 'DELETE'); await rtdb('gamemodedata/' + id, 'DELETE'); },
     rooms: async () => Object.entries(await rtdb('rooms') || {}).map(([code, x]) => ({code, ...x})).filter(x => /^\d{4}$/.test(x.code) && Date.now() - x.at < 60000 && x.n < 8),
-    listRoom: (code, n) => rtdb('rooms/' + code, 'PUT', {uid: me.uid, name: String(me.name).slice(0, 20), n, at: {'.sv': 'timestamp'}}),
+    listRoom: (code, n, mode) => rtdb('rooms/' + code, 'PUT', {uid: me.uid, name: String(me.name).slice(0, 20), n, mode, at: {'.sv': 'timestamp'}}),
     unlistRoom: code => rtdb('rooms/' + code, 'DELETE'),
     avList: async () => Object.entries(await db('avs') || {}).map(([id, v]) => ({id, ...v})).sort((a, b) => b.at - a.at),
     async avSave(name, data) { const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 5); await db('avdata/' + id, 'PUT', data); await db('avs/' + id, 'PUT', {name, at: Date.now()}); },
@@ -890,8 +896,8 @@ addEventListener('load', () => {
       aim.addEventListener('connected', e => h.src = e.data); aim.addEventListener('disconnected', () => h.src = null);
       grip.add(h.dot); rig.add(aim, grip); hands.push(h);
     }
-    cv = document.createElement('canvas'); cv.width = 1024; cv.height = 838; tex = new THREE.CanvasTexture(cv);
-    pad = new THREE.Mesh(new THREE.PlaneGeometry(1, .818), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
+    cv = document.createElement('canvas'); cv.width = 1224; cv.height = 838; tex = new THREE.CanvasTexture(cv);
+    pad = new THREE.Mesh(new THREE.PlaneGeometry(1.195, .818), new THREE.MeshBasicMaterial({map: tex, depthTest: false, transparent: true}));
     pad.renderOrder = 1000; pad.visible = false;
     stick = new THREE.Mesh(new THREE.CylinderGeometry(.006, .014, .12, 12), new THREE.MeshBasicMaterial({color: 0xffaa33}));
     stick.rotation.x = -Math.PI / 2; stick.position.z = -.06;
@@ -918,8 +924,8 @@ addEventListener('load', () => {
     a3init().sc.add(maker, jg);
   };
   let U = [], Rd = [];
-  const msnap = () => ({j: joints.slice(), l: [...maker.children, ...props.children, ...jg.children].filter(o => !o.userData.owner).map(o => ({o, par: o.parent, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(), m: o.material, g: o.geometry, u: o.userData, c: o.material && o.material.color ? o.material.color.getHex() : null}))});
-  const sig = n => JSON.stringify(n.l.map(e => [e.o.uuid, e.p, e.q.toArray(), e.s, e.m && e.m.uuid, e.g && e.g.uuid, e.c]));
+  const msnap = () => ({j: joints.slice(), l: [...maker.children, ...props.children, ...jg.children].filter(o => !o.userData.owner && !o.userData.locked).map(o => ({o, par: o.parent, p: o.position.clone(), q: o.quaternion.clone(), s: o.scale.clone(), m: o.material, g: o.geometry, u: o.userData, c: o.material && o.material.color ? o.material.color.getHex() : null}))});
+  const sig = n => JSON.stringify(n.l.map(e => [e.o.uuid, e.p, e.q.toArray(), e.s, e.m && e.m.uuid, e.g && e.g.uuid, e.c, e.u.gid]));
   function restore(n) {
     const keepSet = new Set(n.l.map(e => e.o)); msnap().l.forEach(e => { if (!keepSet.has(e.o)) e.par.remove(e.o); });
     n.l.forEach(e => { const o = e.o; e.par.add(o); o.position.copy(e.p); o.quaternion.copy(e.q); o.scale.copy(e.s); o.userData = e.u; if (e.m) { o.material = e.m; o.geometry = e.g; if (e.c !== null) e.m.color.setHex(e.c); if (e.u.light) e.u.light.color.setHex(e.c); if (o.isMesh && e.m.userData && e.m.userData.m) addHalo(o); } });
@@ -927,7 +933,231 @@ addEventListener('load', () => {
   }
   function step(from, to) { penUp(); const now = msnap(); while (from.length) { const n = from.pop(); if (sig(n) !== sig(now)) { to.push(now); restore(n); return; } } }
   function penDown(h) { const before = msnap(); penDown0(h); U.push(before); if (U.length > 100) U.shift(); if (act || sig(before) !== sig(msnap())) Rd = []; }
+  let sel = null, gizmo = null, snapOn = false;
+  const sizing = () => tool === 'resize' || tool === 'stretch';
+  const boundsOf = o => { if (!o.geometry.boundingBox || o.userData.pts) o.geometry.computeBoundingBox(); return o.geometry.boundingBox; };
+  const atLocal = (o, bb, n) => { const c = bb.getCenter(V()), e = bb.getSize(V()); return o.localToWorld(c.add(V().set(n[0] * e.x / 2, n[1] * e.y / 2, n[2] * e.z / 2))); };
+  function updateGizmo() {
+    const show = sel && sel.parent === maker && sizing() && mode === 'pen';
+    if (!show) { if (gizmo) gizmo.visible = false; return; }
+    if (!gizmo || gizmo.userData.tool !== tool) {
+      if (gizmo) A.sc.remove(gizmo);
+      gizmo = new THREE.Group(); gizmo.userData.tool = tool;
+      const line = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({color: 0xffffff, depthTest: false})); line.renderOrder = 998; gizmo.add(line);
+      const dirs = tool === 'resize' ? [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1]) : [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+      dirs.forEach(n => {
+        const axis = n.findIndex(Boolean), color = tool === 'resize' ? 0xffd93d : [0xff5a5f, 0x58d668, 0x4d9fff][axis];
+        const d = new THREE.Mesh(tool === 'resize' ? new THREE.BoxGeometry(1.6, 1.6, 1.6) : new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({color, depthTest: false, transparent: true})); d.renderOrder = 999; d.userData.n = n; gizmo.add(d);
+      });
+      A.sc.add(gizmo);
+    }
+    gizmo.visible = true; sel.updateMatrixWorld(true);
+    const bb = boundsOf(sel), e = bb.getSize(V()), line = gizmo.children[0];
+    line.position.copy(atLocal(sel, bb, [0, 0, 0])); line.quaternion.copy(wq(sel)); line.scale.copy(e).multiply(sel.scale);
+    gizmo.children.slice(1).forEach(d => { const n = d.userData.n; d.position.copy(atLocal(sel, bb, n)); d.scale.setScalar(.012 * S()); d.visible = tool === 'resize' || e.getComponent(n.findIndex(Boolean)) > 1e-4; });
+  }
+  function handleDown(h) {
+    const p = tipOf(h); updateGizmo();
+    if (gizmo && gizmo.visible) {
+      const dots = gizmo.children.slice(1).filter(d => d.visible), hit = caster(h).intersectObjects(dots, false)[0];
+      const d = hit ? hit.object : dots.find(x => x.position.distanceTo(p) < .05 * S());
+      if (d) {
+        const o = sel, bb = boundsOf(o), n = d.userData.n, size = bb.getSize(V());
+        if (tool === 'resize') {
+          const anchor = atLocal(o, bb, n.map(v => -v)), diag = atLocal(o, bb, n).sub(anchor);
+          act = {o, anchor, diag, at: p, s: o.scale.clone(), pos: o.position.clone(), long: Math.max(size.x * Math.abs(o.scale.x), size.y * Math.abs(o.scale.y), size.z * Math.abs(o.scale.z))};
+        } else {
+          const i = n.findIndex(Boolean), ax = 'xyz'[i], sign = n[i], dir = V(); dir[ax] = 1; dir.applyQuaternion(o.quaternion);
+          act = {o, ax, sign, dir, at: p, s0: o.scale[ax], pos: o.position.clone(), dim: size[ax], far: sign > 0 ? bb.min[ax] : bb.max[ax]};
+        }
+        return;
+      }
+    }
+    const hit = caster(h).intersectObjects(own(), false)[0]; sel = hit ? hit.object : null;
+    if (sel) note2 = tool === 'resize' ? 'Drag a corner to resize' : 'Drag a side to stretch';
+  }
+  const snapTo = v => { const q = .025 * S(); return snapOn ? Math.max(q, Math.round(v / q) * q) : v; };
+  const picked = new Map(); // object -> outline
+  const own = () => [...mine(), ...props.children.filter(o => !o.userData.owner && props.visible)].filter(o => !o.userData.locked);
+  function unpick(o) { const b = picked.get(o); if (b) A.sc.remove(b); picked.delete(o); }
+  function clearPicks() { [...picked.keys()].forEach(unpick); }
+  function pick(o) { const b = new THREE.BoxHelper(o, 0xffd93d); b.material.depthTest = false; b.renderOrder = 998; A.sc.add(b); picked.set(o, b); }
+  function updatePicks() { picked.forEach((b, o) => { if (!o.parent) return unpick(o); b.visible = tool === 'select' && mode === 'pen'; if (b.visible) { o.updateMatrixWorld(true); b.update(); } }); }
+  let project = null, hoverBox = null;
+  const mapK = () => project === 'map' && !studio ? 6 : 1;
+  const mates = o => o.userData.gid ? own().filter(x => x.userData.gid === o.userData.gid) : [o];
+  function hoverShow(h) {
+    if (!hoverBox) { hoverBox = new THREE.Box3Helper(new THREE.Box3(), 0x00e5ff); hoverBox.material.depthTest = false; hoverBox.renderOrder = 997; A.sc.add(hoverBox); }
+    const rigHit = h && tool === 'delete' ? rigAt(h) : null;
+    const aims = ['pick', 'edit', 'grab', 'resize', 'stretch', 'clone', 'paint', 'delete', 'select'].includes(tool);
+    const hit = h && aims && !act ? caster(h).intersectObjects(own(), false)[0] : null;
+    hoverBox.visible = !!(hit || rigHit); if (rigHit) { hoverBox.box.setFromObject(rigHit.g); return; } if (!hit) return;
+    hoverBox.box.makeEmpty(); (tool === 'resize' || tool === 'stretch' || tool === 'paint' ? [hit.object] : mates(hit.object)).forEach(o => { o.updateMatrixWorld(true); hoverBox.box.expandByObject(o); });
+  }
+  const loose = () => maker.children.filter(o => SHAPES.includes(o.userData.kind) && o.userData.kind !== 'photo' && !o.userData.gid && !o.userData.owner && !o.userData.locked);
+  function choose(type) { project = type; tool = 'box'; mode = 'pen'; note2 = type === 'rig' ? 'Needs at least 2 shapes and 2 joints' : 'Needs at least 1 shape'; }
+  function finishProject() {
+    const shapes = loose(), need = project === 'rig' ? 2 : 1;
+    if (shapes.length < need) { note2 = 'Add at least ' + need + ' shape' + (need > 1 ? 's' : ''); return; }
+    if (project === 'rig') {
+      if (joints.length < 2) { note2 = 'Add at least 2 joints'; return; }
+      const aside = maker.children.filter(o => o.userData.kind === 'photo' || o.userData.gid || o.userData.locked); aside.forEach(o => maker.remove(o)); finishRig(); aside.forEach(o => maker.add(o));
+      U = []; Rd = []; if (!joints.length) project = null;
+    } else {
+      U.push(msnap()); Rd = []; const gid = Math.random().toString(36).slice(2, 9); shapes.forEach(o => o.userData = {...o.userData, gid, type: project});
+      note2 = (project === 'map' ? 'Map' : 'Model') + ' finished'; project = null;
+    }
+  }
+  let inMode = '', modes = [], mNote = '', mEdit = null, mName = '', mPage = 0, mSure = '';
+  const admin = () => !!(me && me.admin);
+  const locked = () => maker.children.filter(o => o.userData.locked);
+  const rid = () => Math.random().toString(36).slice(2, 9);
+  const loadModes = () => { if (!me) { mNote = 'Log in to see gamemodes'; return; } mNote = 'Loading...'; cloud.checkAdmin().then(() => cloud.modes()).then(l => { modes = l; mNote = l.length ? '' : 'No gamemodes yet'; redraw2(); }, e => { mNote = e.message; redraw2(); }); };
+  let caps = true, mFilter = 'Newest', mQuery = '', mSel = null, mKb = null, pending = null, inId = '', mBy = null, mMade = 0;
+  function kb(btn, y, rh, val, set, max, extra) {
+    const type = k => { if (val().length < max) set(val() + k); };
+    ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', "ZXCVBNM,.'"].forEach((row, r) => [...row].forEach((k, i) => { const c = caps ? k : k.toLowerCase(); btn(c, 14 + i * 100, y + r * rh, 92, rh - 8, () => type(c)); }));
+    const list = [[caps ? 'Caps: on' : 'Caps: off', () => caps = !caps, caps], ['Space', () => type(' ')], ['Backspace', () => set(val().slice(0, -1))], ['Clear', () => set('')], ...(extra ? [extra] : [])];
+    list.forEach(([t, act, on], i) => btn(t, 14 + i * (1000 / list.length), y + 4 * rh, 1000 / list.length - 8, rh - 8, act, on));
+  }
+  function thumb(objs) {
+    const box = new THREE.Box3(); objs.forEach(o => box.expandByObject(o));
+    const c = box.getCenter(V()), d = box.getSize(V()).length() || 1, cam = new THREE.PerspectiveCamera(50, 1.5, .01, d * 10 + 10), rt = new THREE.WebGLRenderTarget(240, 160);
+    cam.position.copy(c).add(V().set(.5, .45, .75).multiplyScalar(d)); cam.lookAt(c);
+    const hide = [pad, gizmo, hoverBox, ...picked.values(), ...hands.map(h => h.ray)].filter(x => x && x.visible); hide.forEach(x => x.visible = false);
+    A.r.xr.enabled = false; A.r.setRenderTarget(rt); A.r.render(A.sc, cam);
+    const px = new Uint8Array(240 * 160 * 4); A.r.readRenderTargetPixels(rt, 0, 0, 240, 160, px);
+    A.r.setRenderTarget(null); A.r.xr.enabled = true; rt.dispose(); hide.forEach(x => x.visible = true);
+    const c2 = document.createElement('canvas'); c2.width = 240; c2.height = 160; const g = c2.getContext('2d'), img = g.createImageData(240, 160);
+    for (let y = 0; y < 160; y++) img.data.set(px.subarray((159 - y) * 960, (160 - y) * 960), y * 960);
+    for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+    g.putImageData(img, 0, 0); return c2.toDataURL('image/jpeg', .7);
+  }
+  function loadPieces(list, lock) {
+    list.forEach(d => { const id = rid(); unpack({...d, id, owner: undefined}); const o = find(id); if (o && lock) o.userData.locked = true; });
+    A.sc.add(maker, jg);
+  }
+  async function joinMode(x, priv) {
+    mNote = 'Loading...'; redraw2();
+    try {
+      const list = JSON.parse(await cloud.modeGet(x.id) || '[]'), found = priv ? null : (await cloud.rooms()).find(r => r.mode === x.id);
+      const code = found ? found.code : String(1000 + Math.floor(Math.random() * 9000));
+      join(code); inMode = x.name; inId = x.id; pending = list; if (!priv && !found) { pub = true; beat = -1e9; }
+      mNote = 'Room ' + code;
+    } catch (e) { mNote = e.message; }
+    redraw2();
+  }
+  async function editMode(x) {
+    if (!admin()) return;
+    try {
+      const list = JSON.parse(await cloud.modeGet(x.id) || '[]');
+      leave(); loose().forEach(drop); mEdit = x.id; mName = x.name; mBy = x.by || null; mMade = x.made || x.at; project = 'map'; loadPieces(list); screen = null; hub = null;
+    } catch (e) { mNote = e.message; redraw2(); }
+  }
+  async function saveMode() {
+    if (!admin()) return;
+    const objs = [...maker.children, ...props.children].filter(o => !o.userData.owner && !o.userData.locked && pack(o));
+    if (!objs.length) { mNote = 'Build a map first'; return; }
+    const list = objs.map(o => { const d = pack(o); delete d.id; delete d.owner; return d; });
+    mNote = 'Publishing...'; redraw2();
+    try {
+      const id = mEdit || Date.now().toString(36) + rid();
+      await cloud.modeSave(id, {name: mName.trim() || 'Gamemode', by: mEdit ? mBy : me.uid, made: mEdit ? mMade : Date.now(), pic: thumb(objs)}, JSON.stringify(list));
+      if (!mEdit) { mBy = me.uid; mMade = Date.now(); } mEdit = id; loadModes();
+    } catch { mNote = 'Not published. Check your database rules.'; }
+    redraw2();
+  }
+  function drawModes(g, btn, text) {
+    if (mKb) {
+      const naming = mKb === 'name', val = () => naming ? mName : mQuery;
+      text(naming ? 'Gamemode name' : 'Search gamemodes', 512, 60, 40); text(val() + '_', 512, 140, 46);
+      kb(btn, 210, 90, val, v => { if (naming) mName = v; else { mQuery = v; mPage = 0; } }, 24);
+      btn('Done', 262, 690, 500, 70, () => mKb = null, true); return;
+    }
+    g.textAlign = 'left'; text('Gamemodes', 14, 36, 40); g.textAlign = 'center';
+    btn(mQuery ? 'Search: ' + mQuery : 'Search', 270, 10, 450, 54, () => mKb = 'search');
+    ['Newest', 'Oldest', 'Official', 'My gamemodes'].forEach((f, i) => btn(f, 10 + i * 179, 80, 171, 54, () => { mFilter = f; mPage = 0; }, mFilter === f));
+    const made = x => x.made || x.at;
+    const list = modes.filter(x => String(x.name).toLowerCase().includes(mQuery.trim().toLowerCase()) && (mFilter !== 'My gamemodes' || (me && x.by === me.uid)))
+      .sort((a, b) => mFilter === 'Oldest' ? made(a) - made(b) : made(b) - made(a));
+    mPage = Math.min(mPage, Math.max(0, Math.ceil(list.length / 6) - 1));
+    list.slice(mPage * 6, mPage * 6 + 6).forEach((x, i) => {
+      const px = 10 + (i % 3) * 240, y = 150 + Math.floor(i / 3) * 260;
+      btn('', px, y, 232, 244, () => mSel = x, mSel && mSel.id === x.id);
+      drawCard_(g, px + 8, y + 8, 216, 172, x.pic); text(String(x.name).slice(0, 15), px + 116, y + 212, 28);
+    });
+    if (!list.length) text(mNote || 'Nothing matches', 365, 300, 28);
+    btn('Previous', 10, 690, 220, 62, () => mPage = Math.max(0, mPage - 1)); btn('Next', 500, 690, 220, 62, () => mPage++);
+    // right sidebar
+    g.fillStyle = theme()[1]; round(g, 732, 0, 292, 800, 16); g.fill();
+    const x = mSel || modes.find(m => m.id === inId), here = x && inMode && x.id === inId;
+    text(inMode ? 'In: ' + inMode.slice(0, 14) : 'Not in a gamemode', 878, 30, 26);
+    if (x) {
+      drawCard_(g, 748, 60, 260, 173, x.pic); text(String(x.name).slice(0, 18), 878, 264, 30); text('Official, by an admin', 878, 300, 22);
+      if (here) btn('Leave', 748, 330, 260, 64, leave);
+      else { btn('Join', 748, 330, 260, 64, () => joinMode(x), true); btn('Private room', 748, 404, 260, 56, () => joinMode(x, true)); }
+      if (admin()) { btn('Edit', 748, 470, 125, 52, () => editMode(x)); btn(mSure === x.id ? 'Sure?' : 'Delete', 883, 470, 125, 52, () => { if (mSure !== x.id) mSure = x.id; else cloud.modeDel(x.id).then(() => { mSel = null; loadModes(); }, e => { mNote = e.message; redraw2(); }); }); }
+    } else text('Select one to join', 878, 180, 26);
+    if (admin()) {
+      btn('Name: ' + (mName || '...'), 748, 550, 260, 52, () => mKb = 'name');
+      btn(mEdit ? 'Save changes' : 'Publish map', 748, 612, 260, 56, saveMode, true);
+      btn('New map', 748, 678, 260, 56, () => { leave(); loose().forEach(drop); mEdit = null; mName = ''; choose('map'); screen = null; hub = 'build'; });
+    } else text('Only admins can make them', 878, 640, 20);
+    if (x || !list.length) text(mNote, 878, 766, 20);
+  }
+  function drawCard_(g, x, y, w, h, pic) { const img = image(pic); if (img) g.drawImage(img, x, y, w, h); else { g.fillStyle = theme()[2]; g.fillRect(x, y, w, h); } }
+  const rigAt = h => { const hit = caster(h).intersectObjects(M.map(m => m.g), true)[0]; return hit && M.find(m => { let o = hit.object; while (o && o !== m.g) o = o.parent; return !!o; }); };
+  function sweepAt(h) {
+    const hit = caster(h).intersectObjects(own(), false)[0]; if (!hit) return;
+    const o = hit.object, u = o.userData;
+    if (tool === 'delete') mates(o).forEach(drop);
+    else if (o.parent === props) { o.material.color.set(color); if (u.light) u.light.color.set(color); }
+    else if (u.kind !== 'photo' && (o.material.userData.m !== matKind || '#' + o.material.color.getHexString() !== color)) { o.userData = {...u, pic: undefined}; setMat(o, matKind, color); }
+  }
+  function selectDown(h) {
+    const hit = caster(h).intersectObjects(own(), false)[0]; if (!hit) return clearPicks();
+    const o = hit.object; if (!picked.has(o)) { mates(o).forEach(pick); note2 = picked.size + ' selected. Hold the trigger on one to move them.'; return; }
+    act = {tapped: o, at: tipOf(h), group: [...picked.keys()].map(x => ({o: x, home: x.parent}))};
+    act.group.forEach(e => h.aim.attach(e.o));
+  }
+  function changePicks(fn) { penUp(); U.push(msnap()); Rd = []; fn([...picked.keys()]); }
+  const deletePicks = () => changePicks(list => { list.forEach(drop); clearPicks(); });
+  const copyPicks = () => changePicks(list => {
+    clearPicks();
+    list.forEach(o => {
+      let t; const u = o.userData;
+      if (o.parent === props) { t = makeProp(u.type, o.material.color.getHex(), u.size); t.quaternion.copy(o.quaternion); t.position.copy(o.position); }
+      else { t = add(o.clone()); delete t.userData.nid; }
+      t.position.x += .08 * S(); pick(t);
+    });
+  });
+  const recolorPicks = () => changePicks(list => list.forEach(o => {
+    const u = o.userData;
+    if (o.parent === props) { o.material.color.set(color); if (u.light) u.light.color.set(color); }
+    else if (u.kind !== 'photo') { o.userData = {...u, pic: undefined}; setMat(o, matKind, color); }
+  }));
   function penDown0(h) {
+    if (inMode && !admin()) { note2 = 'You are playing a gamemode. Only admins can build here.'; return; }
+    if (tool === 'delete') { const m = rigAt(h); if (m) { release(); if (playing) tlplay(); a3remove(m); U = []; Rd = []; return; } }
+    if (tool === 'delete' || tool === 'paint') { act = {sweep: true}; return sweepAt(h); }
+    if (tool === 'pick') { const hit = caster(h).intersectObjects(own(), false)[0]; if (hit) { color = '#' + hit.object.material.color.getHexString(); tool = 'paint'; note2 = 'Color picked'; } return; }
+    if (tool === 'edit') {
+      const hit = caster(h).intersectObjects(own(), false)[0]; if (!hit || !hit.object.userData.gid) { note2 = 'Point at a finished model'; return; }
+      project = hit.object.userData.type || 'model'; mates(hit.object).forEach(o => o.userData = {...o.userData, gid: undefined}); tool = 'grab'; note2 = 'Editing. Press Finish when done.'; return;
+    }
+    if (tool === 'select') return selectDown(h);
+    if (sizing()) return handleDown(h);
+    if (!studio && !project && ['box', 'ball', 'cyl', 'cone', 'ring', 'draw', 'blob', 'joint'].includes(tool)) { note2 = 'Open Build and choose what you are making'; return; }
+    if (tool === 'joint' && project !== 'rig') return;
+    if (['grab', 'clone', 'delete'].includes(tool)) {
+      const hit = caster(h).intersectObjects(own(), false)[0];
+      if (hit && hit.object.userData.gid) {
+        let group = mates(hit.object);
+        if (tool === 'delete') return group.forEach(drop);
+        if (tool === 'clone') { const gid = Math.random().toString(36).slice(2, 9); group = group.map(o => { const t = add(o.clone()); t.userData.gid = gid; delete t.userData.nid; return t; }); }
+        act = {group: group.map(o => ({o, home: o.parent}))}; group.forEach(o => h.aim.attach(o)); return;
+      }
+    }
     const p = tipOf(h);
     if (['cam', 'spot', 'bulb'].includes(tool)) {
       const o = makeProp(tool, color, S()); o.position.copy(p); o.quaternion.copy(wq(h.aim));
@@ -938,22 +1168,16 @@ addEventListener('load', () => {
       else note2 = 'Start on a green joint and drag outwards';
     } else if (['box', 'ball', 'cyl', 'cone', 'ring'].includes(tool)) {
       const geo = tool === 'ring' ? makeGeo('ring') : tool === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : tool === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : tool === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : new THREE.ConeGeometry(.5, 1, 20, 16);
-      const o = add(new THREE.Mesh(geo, mat())); o.userData.kind = tool; o.position.copy(p); o.scale.setScalar(.04 * S()); act = {o, p};
+      const o = add(new THREE.Mesh(geo, mat())); o.userData.kind = tool; o.position.copy(p); o.scale.setScalar(.04 * S() * mapK()); act = {o, p, k: mapK()};
     } else if (tool === 'draw' || tool === 'blob') {
-      act = {pts: [p], k: tool === 'blob' ? 'blob' : 'tube', r: (tool === 'blob' ? .015 : .025) * S(), o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
+      act = {pts: [p], k: tool === 'blob' ? 'blob' : 'tube', r: (tool === 'blob' ? .015 : .025) * S() * mapK(), o: add(new THREE.Mesh(new THREE.BufferGeometry(), mat()))};
       if (act.k === 'blob') { act.o.userData = {kind: 'blob', pts: [p.toArray()], r: act.r}; act.o.geometry = blobGeo(act.o.userData.pts, act.r); }
     }
     else {
-      const hit = caster(h).intersectObjects([...mine(), ...props.children.filter(o => !o.userData.owner && props.visible)], false)[0]; if (!hit) return; const o = hit.object;
+      const hit = caster(h).intersectObjects(own(), false)[0]; if (!hit) return; const o = hit.object;
       const u = o.userData, isProp = o.parent === props;
-      if (tool === 'paint') { if (isProp) { o.material.color.set(color); if (u.light) u.light.color.set(color); } else setMat(o, matKind, color); }
+      if (tool === 'paint') { if (isProp) { o.material.color.set(color); if (u.light) u.light.color.set(color); } else if (u.kind !== 'photo') { o.userData = {...u, pic: undefined}; setMat(o, matKind, color); } }
       else if (tool === 'delete') drop(o);
-      else if (tool === 'stretch') {
-        if (isProp) return; o.geometry.computeBoundingBox(); const bb = o.geometry.boundingBox, size = bb.getSize(V()), rel = o.worldToLocal(hit.point.clone()).sub(bb.getCenter(V()));
-        const ax = ['x', 'y', 'z'].sort((a, b) => Math.abs(rel[b] / (size[b] || 1)) - Math.abs(rel[a] / (size[a] || 1)))[0], sign = Math.sign(rel[ax]) || 1, dir = V(); dir[ax] = 1; dir.applyQuaternion(o.quaternion);
-        act = {o, ax, sign, dir, at: p, s0: o.scale[ax], pos: o.position.clone(), dim: size[ax] || 1, far: sign > 0 ? bb.min[ax] : bb.max[ax]};
-      }
-      else if (tool === 'resize') { if (!isProp) act = {o, y: p.y, s: o.scale.clone(), c: o.geometry.boundingSphere.center.clone(), pos: o.position.clone()}; }
       else { let t = o;
         if (tool === 'clone') {
           if (isProp) { t = makeProp(u.type, o.material.color.getHex(), u.size); t.position.copy(o.position); t.quaternion.copy(o.quaternion); }
@@ -963,26 +1187,29 @@ addEventListener('load', () => {
     }
   }
   function penMove(h) {
-    if (!act) return; const p = tipOf(h), o = act.o;
+    if (!act) return; if (act.sweep) return sweepAt(h); const p = tipOf(h), o = act.o;
     if (act.p) {
-      const d = p.clone().sub(act.p);
-      const min = .02 * S(); o.position.copy(act.p).addScaledVector(d, .5);
+      const d = p.clone().sub(act.p).multiplyScalar(act.k);
+      const min = .02 * S() * act.k; o.position.copy(act.p).addScaledVector(d, .5);
       o.scale.set(Math.max(min, Math.abs(d.x)), Math.max(min, Math.abs(d.y)), Math.max(min, Math.abs(d.z)));
-    } else if (act.pts && act.pts.length < 200 && act.pts[act.pts.length - 1].distanceTo(p) > .02 * S()) {
+    } else if (act.pts && act.pts.length < 200 && act.pts[act.pts.length - 1].distanceTo(p) > .02 * S() * mapK()) {
       act.pts.push(p); o.geometry.dispose();
       o.userData = {...o.userData, kind: act.k, pts: act.pts.map(q => q.toArray()), r: act.r}; o.geometry = makeGeo(act.k, o.userData.pts, act.r);
     } else if (act.ax) {
-      const n = Math.max(.01 * S(), act.s0 + p.clone().sub(act.at).dot(act.dir) * act.sign / act.dim);
+      const size = snapTo(Math.max(.01 * S(), (Math.abs(act.s0) * act.dim) + p.clone().sub(act.at).dot(act.dir) * act.sign)), n = (Math.sign(act.s0) || 1) * size / act.dim;
       o.scale[act.ax] = n; o.position.copy(act.pos).addScaledVector(act.dir, act.far * (act.s0 - n));
-    } else if (act.s) {
-      const k = Math.min(5, Math.max(.2, Math.exp((p.y - act.y) * 3 / S())));
-      o.scale.copy(act.s).multiplyScalar(k);
-      o.position.copy(act.c).multiply(act.s).multiplyScalar(1 - k).applyQuaternion(o.quaternion).add(act.pos);
+    } else if (act.anchor) {
+      let k = Math.max(.05, 1 + p.clone().sub(act.at).dot(act.diag) / act.diag.lengthSq());
+      k = snapTo(act.long * k) / act.long;
+      o.scale.copy(act.s).multiplyScalar(k); o.position.copy(act.pos).sub(act.anchor).multiplyScalar(k).add(act.anchor);
     }
   }
   function penUp(h) {
     if (!act) return;
     if (act.held) act.home.attach(act.held);
+    const snapPlace = o => { if (!snapOn) return; const g = .05 * S(), a = Math.PI / 12; o.position.set(...o.position.toArray().map(v => Math.round(v / g) * g)); o.rotation.set(...[o.rotation.x, o.rotation.y, o.rotation.z].map(v => Math.round(v / a) * a)); };
+    if (act.held) snapPlace(act.held); if (act.group && act.group.length === 1) snapPlace(act.group[0].o);
+    if (act.group) { act.group.forEach(e => e.home.attach(e.o)); if (act.tapped && h && tipOf(h).distanceTo(act.at) < .02 * S()) mates(act.tapped).forEach(unpick); }
     if (act.pts && act.pts.length < 2 && act.k !== 'blob') drop(act.o);
     else if (act.pts) { const o = act.o; o.geometry.computeBoundingBox(); const c = o.geometry.boundingBox.getCenter(V()); o.position.add(c); o.userData.pts = act.pts.map(q => q.clone().sub(c).toArray()); o.geometry.dispose(); o.geometry = makeGeo(act.k, o.userData.pts, act.r); }
     if (act.par && h) { const p = tipOf(h); if (p.distanceTo(act.par.position) > .06 * S()) joint(p, act.par); }
@@ -1050,7 +1277,50 @@ addEventListener('load', () => {
   /* ---------- rooms (up to 5 players) ---------- */
   const MAX = 8, others = new Map(), known = new Map(), crowd = new THREE.Group();
   let peer = null, links = [], isHost = false, room = '', typed = '', status = 'Type a 4 digit code', roster = [], ping = 0, since = 0, sent = 0, slow = 0, redraw = 0;
-  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube', 'ring', 'blob', 'mesh'];
+  const SHAPES = ['box', 'ball', 'cyl', 'cone', 'tube', 'ring', 'blob', 'mesh', 'photo'];
+  /* ---------- photo and model files ---------- */
+  const idb = (mode, fn) => new Promise((ok, no) => { const o = indexedDB.open('meowdit-files', 1); o.onupgradeneeded = () => o.result.createObjectStore('f', {keyPath: 'id'}); o.onerror = () => no(o.error); o.onsuccess = () => { const t = o.result.transaction('f', mode), q = fn(t.objectStore('f')); t.oncomplete = () => { o.result.close(); ok(q.result); }; t.onerror = () => no(t.error); }; });
+  let photos = [], fPage = 0, fNote = '';
+  const loadPhotos = () => idb('readonly', st => st.getAll()).then(l => { photos = l.filter(x => x.pic); redraw2(); }, () => {});
+  const picTex = (pic, flip) => { const t = new THREE.Texture(), img = new Image(); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; else t.encoding = THREE.sRGBEncoding; img.onload = () => { t.image = img; t.needsUpdate = true; }; img.src = pic; t.flipY = flip !== false; return t; };
+  const okPic = p => typeof p === 'string' && p.startsWith('data:image/');
+  function itemMesh(a) {
+    if (a.k === 'photo') return new THREE.Mesh(new THREE.PlaneGeometry(Math.min(1, a.asp), Math.min(1, 1 / a.asp)), new THREE.MeshBasicMaterial({map: okPic(a.pic) ? picTex(a.pic) : null, side: THREE.DoubleSide, transparent: true, alphaTest: .02}));
+    const g = meshGeo(a.pts); if (a.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(a.uv, 2));
+    const m = okPic(a.pic) ? new THREE.MeshStandardMaterial({map: picTex(a.pic, a.fy), side: THREE.DoubleSide}) : makeMat(a.m, a.c);
+    m.userData.m = a.m; return new THREE.Mesh(g, m);
+  }
+  const isItem = k => k === 'photo' || k === 'mesh';
+  const itemData = u => ({kind: u.kind, pts: u.pts, r: u.r, pic: u.pic, asp: u.asp, uv: u.uv, fy: u.fy});
+  function spawnPhoto(x) {
+    const o = itemMesh({k: 'photo', pic: x.pic, asp: x.asp}); o.userData = {kind: 'photo', pic: x.pic, asp: x.asp};
+    o.position.set((Math.random() - .5) * .6, (Math.random() - .5) * .3, .4); o.scale.setScalar(.5); add(o); a3init().sc.add(maker, jg);
+  }
+  window.addPhotos = async files => {
+    let n = 0;
+    for (const f of files) {
+      try {
+        const img = await createImageBitmap(f), k = Math.min(1, 1024 / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k)); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const x = {id: Date.now().toString(36) + n, name: f.name.replace(/\.[^.]+$/, ''), pic: c.toDataURL('image/webp', .9), asp: c.width / c.height};
+        spawnPhoto(x); n++; await idb('readwrite', st => st.put(x));
+      } catch {}
+    }
+    loadPhotos(); amsg(n ? n + ' photo' + (n === 1 ? '' : 's') + ' added. Start VR to move them.' : 'Could not read that picture.');
+  };
+  loadPhotos();
+  setTimeout(() => idb('readonly', st => st.get('avatar')).then(x => { if (x) { av = clean(JSON.parse(x.data)); avLast = x.data; if (rig) wearMine(); } }).catch(() => {}), 0);
+  function drawFiles(btn, text) {
+    text('Photos', 512, 40, 40);
+    const pages = Math.max(1, Math.ceil(photos.length / 6)); fPage = Math.min(fPage, pages - 1);
+    photos.slice(fPage * 6, fPage * 6 + 6).forEach((x, i) => {
+      const y = 100 + i * 82; text(x.name.slice(0, 30), 300, y + 35, 28);
+      btn('Place', 590, y, 200, 70, () => { spawnPhoto(x); fNote = 'Placed in the scene'; }, true); btn('Delete', 804, y, 200, 70, () => idb('readwrite', st => st.delete(x.id)).then(loadPhotos));
+    });
+    if (!photos.length) text('Import photos on the web page first', 512, 300, 28);
+    btn('Previous', 20, 620, 200, 62, () => fPage = Math.max(0, fPage - 1)); btn('Next', 804, 620, 200, 62, () => fPage++);
+    text(fNote, 512, 650, 22); btn('Back', 312, 700, 400, 56, () => { screen = null; hub = 'more'; });
+  }
   const blobGeo = (pts, r) => new THREE.ConvexGeometry(pts.flatMap(p => [[r,0,0],[-r,0,0],[0,r,0],[0,-r,0],[0,0,r],[0,0,-r]].map(d => new THREE.Vector3(p[0] + d[0], p[1] + d[1], p[2] + d[2]))));
   function meshGeo(flat) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(flat, 3)); g.computeVertexNormals(); return g; }
   const makeGeo = (k, pts, r) => k === 'blob' ? blobGeo(pts, r) : k === 'mesh' ? meshGeo(pts) : k === 'ring' ? new THREE.TorusGeometry(.5, .1, 8, 28).rotateX(Math.PI / 2) : k === 'box' ? new THREE.BoxGeometry(1, 1, 1, 8, 8, 8) : k === 'ball' ? new THREE.SphereGeometry(.5, 24, 18) : k === 'cyl' ? new THREE.CylinderGeometry(.5, .5, 1, 20, 16) : k === 'cone' ? new THREE.ConeGeometry(.5, 1, 20, 16)
@@ -1062,17 +1332,17 @@ addEventListener('load', () => {
   function pack(o) {
     const u = o.userData;
     if (!u.type && (!SHAPES.includes(u.kind) || (['tube', 'blob', 'mesh'].includes(u.kind) && !u.pts))) return null; // imported meshes stay local
-    return {t: 'obj', m: o.material.userData.m, owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
+    return {t: 'obj', m: o.material.userData.m, owner: u.owner || (peer && peer.id), id: u.nid, type: u.type, size: u.size, kind: u.kind, pts: u.pts, r: u.r, pic: u.pic, asp: u.asp, uv: u.uv, fy: u.fy, color: '#' + o.material.color.getHexString(), p: o.position.toArray(), q: o.quaternion.toArray(), s: o.scale.toArray()};
   }
   function unpack(d) {
     if (held(d.id)) return;
     let o = find(d.id);
     if (!o) {
       if (d.type) { if (!['cam', 'spot', 'bulb'].includes(d.type)) return; o = makeProp(d.type, d.color, d.size); history.pop(); }
-      else { if (!SHAPES.includes(d.kind)) return; o = new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), makeMat(d.m, d.color)); Object.assign(o.userData, {kind: d.kind, pts: d.pts, r: d.r}); maker.add(o); }
+      else { if (!SHAPES.includes(d.kind)) return; o = isItem(d.kind) ? itemMesh({...d, k: d.kind, c: d.color}) : new THREE.Mesh(makeGeo(d.kind, d.pts, d.r), makeMat(d.m, d.color)); Object.assign(o.userData, itemData(d)); maker.add(o); }
       o.userData.nid = d.id; if (peer && d.owner !== peer.id) o.userData.owner = d.owner;
     } else if (d.kind === 'tube' || d.kind === 'blob') { o.geometry.dispose(); o.geometry = makeGeo(d.kind, d.pts, d.r); Object.assign(o.userData, {pts: d.pts, r: d.r}); }
-    if (!d.type) setMat(o, d.m, d.color); else o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
+    if (!d.type) { if (d.kind !== 'photo' && !d.pic) setMat(o, d.m, d.color); } else o.material.color.set(d.color); if (o.userData.light) o.userData.light.color.set(d.color);
     o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.fromArray(d.s);
   }
   // send only what changed since last time
@@ -1119,7 +1389,7 @@ addEventListener('load', () => {
   const place = (o, d) => { o.position.fromArray(d.p); o.quaternion.fromArray(d.q); o.scale.setScalar(d.k); };
   function receive(d, c) {
     if (!d || typeof d !== 'object') return;
-    if (isHost) { if (['kicked', 'full', 'roster', 'bye'].includes(d.t)) return; if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; 
+    if (isHost) { if (['kicked', 'full', 'roster', 'bye', 'mode'].includes(d.t)) return; if (d.t === 'ping') return c.send({t: 'pong', at: d.at}); if (d.t === 'pose' || d.t === 'who') d.id = c.peer; 
       const obj = (d.t === 'obj' || d.t === 'del') && find(d.id), rig = d.t.startsWith('rig') && theirs.get(d.id);
       if ((obj && obj.userData.owner !== c.peer) || (rig && rig.owner !== c.peer)) return;
       if (d.t === 'obj' || d.t === 'rig') d.owner = c.peer;
@@ -1137,6 +1407,7 @@ addEventListener('load', () => {
     } else if (d.t === 'who') { cards.set(d.id, d); wear(d.id); }
     else if (d.t === 'obj') unpack(d);
     else if (d.t === 'del') { const o = find(d.id); if (o) drop(o); known.delete(d.id); }
+    else if (d.t === 'mode') { if (!isHost) { inMode = String(d.name).slice(0, 24); inId = String(d.id); } }
     else if (d.t === 'sky') { A.sc.background = new THREE.Color(d.c); known.set('sky', skyHex()); }
     else if (d.t === 'bye') gone(d.id);
     else if (d.t === 'roster') roster = d.ids;
@@ -1149,7 +1420,7 @@ addEventListener('load', () => {
   function setPublic() { if (!me) { status = 'Log in to make a public room'; return; } if (pub) unlist(); else { pub = true; beat = -1e9; } }
   function hostPublic() { if (!me) { status = 'Log in to make a public room'; return; } const code = String(1000 + Math.floor(Math.random() * 9000)); join(code); pub = true; beat = -1e9; }
   function leave() {
-    unlist();
+    unlist(); inMode = inId = ''; pending = null; locked().forEach(drop);
     const p = peer; peer = null; links = []; if (p) p.destroy();
     [...others.keys()].forEach(gone); dropOwned(); shared.clear(); known.clear(); cards.clear(); viewing = null; told = ''; room = ''; roster = []; ping = 0; status = 'Type a 4 digit code';
   }
@@ -1161,7 +1432,7 @@ addEventListener('load', () => {
       links = links.filter(x => x !== c); gone(c.peer); send({t: 'bye', id: c.peer});
     });
   }
-  const entered = code => { room = code; since = Date.now(); status = isHost ? 'You created this room' : 'Joined'; const sky = skyHex(); if (sky) known.set('sky', sky); };
+  const entered = code => { if (pending && isHost) loadPieces(pending, true); pending = null; room = code; since = Date.now(); status = isHost ? 'You created this room' : 'Joined'; const sky = skyHex(); if (sky) known.set('sky', sky); };
   function join(code) {
     if (!window.Peer) { status = 'Online play could not load. Check your internet.'; return; }
     leave(); status = 'Connecting...'; isHost = true;
@@ -1170,7 +1441,7 @@ addEventListener('load', () => {
     p.on('connection', c => c.on('open', () => {
       if (p !== peer) return;
       if (links.length >= MAX - 1) { c.send({t: 'full'}); setTimeout(() => c.close(), 500); return; }
-      links.push(c); wire(c, p);
+      links.push(c); wire(c, p); if (inMode) c.send({t: 'mode', name: inMode, id: inId});
       [...maker.children, ...props.children].forEach(o => { const d = o.userData.nid && pack(o); if (d) c.send(d); });
       if (skyHex()) c.send({t: 'sky', c: skyHex()});
       shared.forEach(x => { if (x.msg) { c.send(x.msg); x.sig = ''; } }); theirs.forEach(e => { c.send(e.msg); if (e.pose) c.send({t: 'rigpose', id: e.msg.id, pose: e.pose}); });
@@ -1199,10 +1470,10 @@ addEventListener('load', () => {
     }).catch(() => {});
   }
   function netTick(now, input) {
-    checkKicks(now);
+    updateGizmo(); updatePicks(); checkKicks(now);
     const showing = menu === 'code' || (menu === 'maker' && page === 3);
     if (showing && !room && me && cloud && now - listedAt > 8000) { listedAt = now; cloud.rooms().then(l => { open = l; openNote = l.length ? '' : 'No public rooms yet'; redraw2(); }, e => { openNote = e.message; redraw2(); }); }
-    if (room && isHost && pub && now - beat > 10000) { beat = now; cloud.listRoom(room, links.length + 1).catch(e => { pub = false; status = e.message; }); }
+    if (room && isHost && pub && now - beat > 10000) { beat = now; cloud.listRoom(room, links.length + 1, inId).catch(e => { pub = false; status = e.message; }); }
     if ((menu === 'code' || (menu === 'maker' && page === 3)) && now - redraw > 500) { redraw = now; draw(); }
     if (!room || now - sent < 66) return; sent = now;
     const pose = (o, k) => ({p: o.getWorldPosition(V()).toArray(), q: o.getWorldQuaternion(Q()).toArray(), k});
@@ -1256,7 +1527,7 @@ addEventListener('load', () => {
   }
   let av = clean(); try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {}
   function accMesh(a) {
-    const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
+    const o = isItem(a.k) ? itemMesh(a) : new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
     const cl = v => (v < 0 ? -1 : 1) * Math.min(1.5, Math.max(.005, Math.abs(v)));
     o.scale.set(cl(a.s[0]), cl(a.s[1]), cl(a.s[2])); o.position.fromArray(a.p).clampLength(0, 1); o.quaternion.fromArray(a.q); return o;
   }
@@ -1351,14 +1622,14 @@ addEventListener('load', () => {
   function rebuildDummy() {
     if (!dummy) { dummy = {all: new THREE.Group(), b: null}; pad.add(dummy.all); }
     if (dummy.b) dummy.all.remove(dummy.b.root);
-    dummy.b = buildBody(av); solo(dummy.b); dummy.all.add(dummy.b.root); dummy.all.scale.setScalar(ZOOM[part]); dummy.all.position.set(.82, .12, .05);
+    dummy.b = buildBody(av); solo(dummy.b); dummy.all.add(dummy.b.root); dummy.all.scale.setScalar(ZOOM[part]); dummy.all.position.set(.92, .12, .05);
   }
   function keep() {
     const now = JSON.stringify(av); if (avLast && now !== avLast) { AU.push(avLast); if (AU.length > 30) AU.shift(); AR = []; } avLast = now;
     wearMine(); rebuildDummy();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
-      try { localStorage.setItem('meowdit-avatar', JSON.stringify(av)); } catch {}
+      const text = JSON.stringify(av); try { localStorage.setItem('meowdit-avatar', text); idb('readwrite', st => st.delete('avatar')).catch(() => {}); } catch { idb('readwrite', st => st.put({id: 'avatar', data: text})).catch(() => {}); }
       if (me && cloud) cloud.putAvatar(av).catch(() => {});
       if (room && peer) send(whoAmI());
     }, 1200);
@@ -1442,7 +1713,7 @@ addEventListener('load', () => {
 
   let brush = '#e5484d';
   addEventListener('meowdit-avatar', () => { try { av = clean(JSON.parse(localStorage.getItem('meowdit-avatar'))); } catch {} if (rig) wearMine(); });
-  function go(to) { if (to === 'avatar') avLast = avLast || JSON.stringify(av); exitStudio(); viewing = null; hub = null; screen = to; if (to === 'avatar') rebuildDummy(); if (to === 'rigmap' && me) cloud.list().then(l => { rigSaves = l; redraw2(); }, () => {}); }
+  function go(to) { if (to === 'avatar') avLast = avLast || JSON.stringify(av); exitStudio(); viewing = null; hub = null; screen = to; if (to === 'avatar') rebuildDummy(); if (to === 'modes') { mKb = null; mSure = ''; loadModes(); } if (to === 'files') { fNote = ''; loadPhotos(); } if ((to === 'rigmap' || to === 'files') && me) cloud.list().then(l => { rigSaves = l; redraw2(); }, () => {}); }
   function picker(g, x, y, now, use) {
     const [r, gr, b] = [1, 3, 5].map(i => parseInt(now.slice(i, i + 2), 16) / 255), v = Math.max(r, gr, b), d = v - Math.min(r, gr, b);
     const h = !d ? 0 : ((v === r ? (gr - b) / d : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4) / 6 + 1) % 1, sat = v ? d / v : 0;
@@ -1455,16 +1726,17 @@ addEventListener('load', () => {
   const LOGO = new Image(); LOGO.onload = () => redraw2(); LOGO.src = document.querySelector('link[rel="apple-touch-icon"]').href;
   function drawScreen(g, btn, text) {
     const sw = (c, x, y, act) => { btn('', x, y, 100, 80, act); g.fillStyle = c; g.fillRect(x + 8, y + 8, 84, 64); };
-    if (menu === 'rigmap') drawRig(btn, text);
+    if (menu === 'modes') drawModes(g, btn, text);
+    else if (menu === 'files') drawFiles(btn, text);
+    else if (menu === 'rigmap') drawRig(btn, text);
     else if (menu === 'settings') drawSettings(btn, text);
     else if (menu === 'people') { if (viewing) drawViewing(g, btn, text); else drawPeople(g, btn, text); }
     else if (menu === 'main') {
-      text('Meowdit', 512, 60, 70); if (LOGO.complete) g.drawImage(LOGO, 240, 10, 100, 100); text('Pick your colour', 512, 130);
-      picker(g, 336, 155, av.cols.head, c => { PARTS.forEach(k => av.cols[k] = c); keep(); });
-      g.fillStyle = av.cols.head; g.fillRect(720, 265, 110, 80);
-      btn('Single player', 62, 475, 440, 135, () => { leave(); go(null); }); btn('Multiplayer', 522, 475, 440, 135, () => { leave(); go('code'); });
-      btn('Profile', 62, 630, 290, 110, () => { ptab = 'profile'; editing = null; go('avatar'); });
-      btn('People', 367, 630, 290, 110, () => { viewing = null; peopleNote = ''; refreshSocial(); go('people'); }); btn('Settings', 672, 630, 290, 110, () => go('settings'));
+      if (LOGO.complete) g.drawImage(LOGO, 22, 14, 90, 90); g.textAlign = 'left'; text('Meowdit', 130, 60, 64); g.textAlign = 'center';
+      text('Your color', 232, 190, 30); picker(g, 56, 225, av.cols.head, c => { PARTS.forEach(k => av.cols[k] = c); keep(); });
+      g.fillStyle = av.cols.head; g.fillRect(56, 550, 352, 24);
+      btn('Single player', 480, 130, 524, 220, () => { leave(); go(null); }, true); btn('Multiplayer', 480, 370, 524, 220, () => { leave(); go('code'); });
+      btn('My profile', 480, 610, 255, 110, () => { ptab = 'profile'; editing = null; go('avatar'); }); btn('Gamemodes', 749, 610, 255, 110, () => go('modes'));
     } else if (menu === 'code') {
       drawRoom(btn, text); btn('Back', 560, 610, 300, 60, () => { leave(); go('main'); });
     } else {
@@ -1472,20 +1744,19 @@ addEventListener('load', () => {
       if (!editing) [['profile', 'Profile'], ['avatar', 'Avatar']].forEach(([k, s], i) => btn(s, 20 + i * 498, 6, 486, 48, () => ptab = k, ptab === k));
       if (ptab === 'profile') return drawProfileTab(g, btn, text);
       if (!PARTS.includes(part)) part = 'head';
-      PARTS.forEach((k, i) => btn(LABEL[k], 20 + (i % 3) * 332, 58 + Math.floor(i / 3) * 62, 320, 54, () => { part = k; rebuildDummy(); }, part === k));
+      PARTS.forEach((k, i) => btn(LABEL[k], 20, 70 + i * 92, 200, 80, () => { part = k; rebuildDummy(); }, part === k));
       const use = c => { av.cols[part] = c; keep(); };
-      picker(g, 20, 190, av.cols[part], use);
-      SW.forEach((c, i) => sw(c, 400 + (i % 4) * 155, 200 + Math.floor(i / 4) * 95, () => use(c)));
-      g.fillStyle = av.cols[part]; g.fillRect(400, 395, 565, 50);
-      const row = (y, list) => list.forEach(([t, act, on], i) => btn(t, 20 + i * 332, y, 320, 52, act, on));
+      picker(g, 240, 70, av.cols[part], use);
+      SW.forEach((c, i) => sw(c, 604 + (i % 4) * 103, 70 + Math.floor(i / 4) * 90, () => use(c)));
+      g.fillStyle = av.cols[part]; g.fillRect(612, 262, 392, 36);
       const off = av.hide.includes(part), side = part.slice(-1), other = side === 'L' ? part.slice(0, -1) + 'R' : part.slice(0, -1) + 'L';
       const opts = [[off ? 'Show base part' : 'Hide base part', () => { av.hide = off ? av.hide.filter(k => k !== part) : [...av.hide, part]; keep(); }, off]];
       if (part[0] === 'h' && part !== 'head') opts.push([av.hs === 'model' ? 'Hands: detailed' : 'Hands: blocky', () => { av.hs = av.hs === 'model' ? 'block' : 'model'; keep(); }]);
       if (side === 'L' || side === 'R') opts.push(['Copy to ' + LABEL[other], () => copyPart(part, other)]);
-      row(515, opts);
-      row(577, [['Undo', () => avStep(AU, AR)], ['Redo', () => avStep(AR, AU)], ['Delete accessories', () => { av.acc = av.acc.filter(a => a.on !== part); keep(); }]]);
-      btn('Build on this part', 20, 639, 486, 56, enterStudio, true); btn('My avatars', 518, 639, 486, 56, () => go('avatars'));
-      btn(av.rig ? 'Rig avatar: on' : 'Rig avatar', 20, 701, 486, 56, () => go('rigmap'), !!av.rig); btn('Done', 518, 701, 486, 56, () => go('main'), true);
+      opts.forEach(([t, act, on], i) => btn(t, 612, 316 + i * 70, 392, 60, act, on));
+      btn('Undo', 240, 540, 240, 62, () => avStep(AU, AR)); btn('Redo', 492, 540, 240, 62, () => avStep(AR, AU)); btn('Delete accessories', 744, 540, 260, 62, () => { av.acc = av.acc.filter(a => a.on !== part); keep(); });
+      btn('Build on this part', 240, 620, 764, 70, enterStudio, true);
+      btn('My avatars', 20, 710, 320, 66, () => go('avatars')); btn(av.rig ? 'Rig avatar: on' : 'Rig avatar', 352, 710, 320, 66, () => go('rigmap'), !!av.rig); btn('Done', 684, 710, 320, 66, () => go('main'), true);
     }
   }
   function toggleMirror() {
@@ -1555,8 +1826,8 @@ addEventListener('load', () => {
     solo(b); all.add(b.root); all.scale.setScalar(ZOOM[part] * 1.15); all.position.set(0, .45, 1.1); A.sc.add(all); all.updateMatrixWorld(true);
     stash.forEach(o => maker.remove(o)); history = []; props.visible = jg.visible = false;
     av.acc.filter(a => a.on === part).forEach(a => {
-      const o = new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
-      Object.assign(o.userData, {kind: a.k, pts: a.pts, r: a.r});
+      const o = isItem(a.k) ? itemMesh(a) : new THREE.Mesh(makeGeo(a.k, a.pts, a.r), makeMat(a.m, a.c)); addHalo(o);
+      Object.assign(o.userData, itemData({...a, kind: a.k}));
       new THREE.Matrix4().compose(V().fromArray(a.p), Q().fromArray(a.q), V().fromArray(a.s)).premultiply(b.parts[a.on].matrixWorld).decompose(o.position, o.quaternion, o.scale);
       maker.add(o);
     });
@@ -1564,10 +1835,10 @@ addEventListener('load', () => {
   }
   function exitStudio() {
     if (!studio) return;
-    penUp(); const {d, stash, old, on} = studio; U = []; Rd = []; d.all.updateMatrixWorld(true); maker.updateMatrixWorld(true);
+    penUp(); clearPicks(); const {d, stash, old, on} = studio; U = []; Rd = []; d.all.updateMatrixWorld(true); maker.updateMatrixWorld(true);
     av.acc = av.acc.filter(a => a.on !== on).concat(maker.children.filter(o => SHAPES.includes(o.userData.kind)).map(o => {
       const p = V(), q = Q(), s = V(); new THREE.Matrix4().copy(d.parts[on].matrixWorld).invert().multiply(o.matrixWorld).decompose(p, q, s);
-      return {on, m: o.material.userData.m, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r};
+      return {on, m: o.material.userData.m, k: o.userData.kind, c: '#' + o.material.color.getHexString(), p: p.toArray(), q: q.toArray(), s: s.toArray(), pts: o.userData.pts, r: o.userData.r, pic: o.userData.pic, asp: o.userData.asp, uv: o.userData.uv, fy: o.userData.fy};
     })).slice(0, 500);
     A.sc.remove(d.all); [...maker.children].forEach(o => maker.remove(o)); stash.forEach(o => maker.add(o));
     history = old; props.visible = jg.visible = true; studio = null; note2 = ''; mode = 'rotate'; keep();
@@ -1605,9 +1876,7 @@ addEventListener('load', () => {
     if (editing === 'bio') {
       text(av.bio.slice(0, 60), 512, 90, 28); text(av.bio.slice(60), 512, 130, 28); text(av.bio.length + ' / 120', 512, 175, 24);
       const type = k => { av.bio = (av.bio + k).slice(0, 120); keep(); };
-      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', "ZXCVBNM,.!"].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 205 + y * 95, 92, 85, () => type(av.bio && !/[.!?] $/.test(av.bio) ? k.toLowerCase() : k))));
-      btn('Space', 14, 595, 390, 80, () => type(' ')); btn("'", 414, 595, 90, 80, () => type("'")); btn('?', 514, 595, 90, 80, () => type('?'));
-      btn('Backspace', 614, 595, 190, 80, () => { av.bio = av.bio.slice(0, -1); keep(); }); btn('Clear', 814, 595, 196, 80, () => { av.bio = ''; keep(); });
+      kb(btn, 205, 95, () => av.bio, v => { av.bio = v; keep(); }, 120);
       btn('Done', 262, 690, 500, 70, () => editing = null, true);
     } else if (editing === 'bg') {
       mineCard(65, 250);
@@ -1637,14 +1906,14 @@ addEventListener('load', () => {
   function paintPage() { ['bg', 'panel', 'line', 'btn', 'hov', 'acc', 'acch'].forEach((k, i) => document.documentElement.style.setProperty('--' + k, theme()[i])); }
   paintPage();
   const setPref = (k, v) => { prefs[k] = v; try { localStorage.setItem('meowdit-prefs', JSON.stringify(prefs)); } catch {} };
-  const HUB = ['frames', 'saves', 'mode', 'maker', 'more', 'avatars'], TABS = [['build', 'Build'], ['frames', 'Animate'], ['saves', 'Files'], ['more', 'Menu']];
+  const HUB = ['frames', 'saves', 'mode', 'maker', 'more', 'avatars'], TABS = [['build', 'Build'], ['frames', 'Animate'], ['saves', 'Files'], ['more', 'Menu'], ['modes', 'Gamemodes']];
   let hub = null, barHot = [];
   const tabMenu = t => ({build: 'maker', scene: 'maker', room: 'maker'}[t] || t);
   const openTab = t => { hub = hub === (studio && t !== 'build' ? 'more' : t) ? null : (studio && t !== 'build' ? 'more' : t); };
   const pickTab = t => { hub = t; if (tabMenu(t) === 'maker') page = {build: 1, scene: 2, room: 3}[t]; };
   function zoneAt(p) {
-    const hubby = HUB.includes(menu) && !screen, x = p.uv.x * 1024, ry = (1 - p.uv.y) * 838, inBar = hubby && ry < 66, y = inBar ? ry : ry - (hubby ? 70 : 35);
-    return {x, y, z: (inBar ? barHot : hot).find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h)};
+    const px = p.uv.x * 1224, rail = px < 200, x = rail ? px : px - 200, y = (1 - p.uv.y) * 838 - (rail ? 0 : 17);
+    return {x, y, z: (rail ? barHot : hot).find(z => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h)};
   }
   let turned = false;
   function turn(R, dt) {
@@ -1722,9 +1991,7 @@ addEventListener('load', () => {
     if (!me) text('Log in before entering VR to find people', 512, 350, 34);
     else if (ptab2 === 'search') {
       text((query || 'Type a username') + '_', 450, 105, 36);
-      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL_', 'ZXCVBNM'].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 140 + y * 82, 92, 74, () => { if (query.length < 20) query += k.toLowerCase(); })));
-      btn('⌫', 714, 386, 92, 74, () => query = query.slice(0, -1));
-      btn('Search', 814, 386, 196, 74, () => { if (!query) return; peopleNote = 'Searching...'; cloud.search(query).then(r => { results = r.filter(p => p.uid !== me.uid && !hidden(p.uid)); peopleNote = results.length ? '' : 'Nobody found'; }, e => peopleNote = e.message).finally(redraw2); }, true);
+      kb(btn, 140, 64, () => query, v => query = v, 20, ['Search', () => { if (!query) return; peopleNote = 'Searching...'; cloud.search(query).then(r => { results = r.filter(p => p.uid !== me.uid && !hidden(p.uid)); peopleNote = results.length ? '' : 'Nobody found'; }, e => peopleNote = e.message).finally(redraw2); }, true, true]);
       results.forEach((p, i) => person(p.uid, p.name, i, 480));
     } else {
       const list = Object.entries(ptab2 === 'friends' ? social.friends : social.blocks).filter(([u]) => ptab2 === 'blocked' || !hidden(u));
@@ -1734,12 +2001,11 @@ addEventListener('load', () => {
     text(peopleNote, 512, 660, 28); btn('Back', 312, 690, 400, 65, () => go('main'));
   }
   function drawSettings(btn, text) {
-    text('Settings', 512, 80, 60);
-    text('Turning uses the right stick', 512, 190, 30);
-    btn(prefs.turn ? 'Turning: On' : 'Turning: Off', 262, 240, 500, 110, () => setPref('turn', !prefs.turn), prefs.turn);
-    btn('Snap turn', 262, 380, 240, 100, () => setPref('smooth', false), !prefs.smooth); btn('Smooth turn', 522, 380, 240, 100, () => setPref('smooth', true), prefs.smooth);
-    text('Color theme', 512, 530, 30);
-    Object.keys(THEMES).forEach((n, i) => btn(n, 22 + i * 199, 560, 187, 70, () => { setPref('theme', n); paintPage(); }, (THEMES[prefs.theme] ? prefs.theme : 'Green') === n));
+    text('Settings', 120, 40, 40);
+    text('Turning (right stick)', 512, 140, 30); btn(prefs.turn ? 'On' : 'Off', 20, 180, 320, 110, () => setPref('turn', !prefs.turn), prefs.turn);
+    btn('Snap', 352, 180, 320, 110, () => setPref('smooth', false), !prefs.smooth); btn('Smooth', 684, 180, 320, 110, () => setPref('smooth', true), prefs.smooth);
+    text('Color theme', 512, 380, 30);
+    Object.keys(THEMES).forEach((n, i) => btn(n, 20 + i * 199, 420, 187, 140, () => { setPref('theme', n); paintPage(); }, (THEMES[prefs.theme] ? prefs.theme : 'Green') === n));
     btn('Done', 312, 660, 400, 90, () => go('main'), true);
   }
   // photo taken with the right hand before a rig is published
@@ -1784,28 +2050,33 @@ addEventListener('load', () => {
   function round(g, x, y, w, h, r) { r = Math.min(r, h / 2, w / 2); g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
   function draw() {
     const g = cv.getContext('2d'); hot = [];
-    const bg = g.createLinearGradient(0, 0, 0, 838); bg.addColorStop(0, theme()[3]); bg.addColorStop(1, theme()[0]);
-    g.clearRect(0, 0, 1024, 838); g.fillStyle = bg; round(g, 2, 2, 1020, 834, 36); g.fill(); g.strokeStyle = theme()[5]; g.lineWidth = 4; g.stroke(); g.textBaseline = 'middle'; g.textAlign = 'center';
+    const T = theme();
+    g.clearRect(0, 0, 1224, 838); g.fillStyle = T[0]; round(g, 0, 0, 1224, 838, 24); g.fill();
+    g.fillStyle = T[1]; round(g, 0, 0, 200, 838, 24); g.fill(); g.textBaseline = 'middle'; g.textAlign = 'center';
     const text = (s, x, y, size = 30) => { g.fillStyle = '#fff'; g.font = '600 ' + size + 'px system-ui'; g.fillText(s, x, y); };
+    let zone = '';
     const btn = (s, x, y, w, h, act, on) => {
-      const lit = hover === x + ',' + y;
-      g.fillStyle = on ? theme()[lit ? 6 : 5] : theme()[lit ? 4 : 3]; round(g, x, y, w, h, 18); g.fill();
-      g.strokeStyle = lit ? '#fff' : 'rgba(255,255,255,.12)'; g.lineWidth = lit ? 4 : 2; g.stroke();
-      text(s, x + w / 2, y + h / 2, Math.min(32, h * .5)); hot.push({x, y, w, h, act});
+      const k = zone + x + ',' + y, lit = hover === k;
+      g.fillStyle = on ? T[lit ? 6 : 5] : T[lit ? 4 : 3]; round(g, x, y, w, h, 12); g.fill();
+      if (lit) { g.strokeStyle = '#fff'; g.lineWidth = 4; g.stroke(); }
+      g.fillStyle = '#fff'; g.font = '600 ' + Math.min(30, h * .48) + 'px system-ui'; g.fillText(s, x + w / 2, y + h / 2, w - 14); hot.push({x, y, w, h, act, k});
     };
+    const head = (s, y = 36, size = 40) => { g.textAlign = 'left'; text(s, 22, y, size); g.textAlign = 'center'; };
     const tabs = () => {};
-    const isHub = HUB.includes(menu) && !screen, nowTab = menu === 'maker' ? ['build', 'scene', 'room'][page - 1] : menu;
+    const isHub = HUB.includes(menu) && !screen, nowTab = menu === 'maker' ? ['build', 'scene', 'room'][page - 1] : menu === 'mode' ? 'frames' : menu;
+    zone = 'r';
+    const nav = isHub ? (studio ? [['build', 'Build'], ['more', 'Menu']] : TABS) : [['main', 'Home'], ['modes', 'Gamemodes'], ['avatar', 'Avatar'], ['people', 'People'], ['settings', 'Settings']];
+    nav.forEach(([t, s], i) => btn(s, 16, 20 + i * 68, 168, 60, () => { if (isHub && t !== 'modes') pickTab(t); else { if (t === 'avatar') { ptab = 'avatar'; editing = null; } if (t === 'people') { peopleNote = ''; refreshSocial(); } go(t); } }, (isHub ? nowTab : menu) === t));
     if (isHub) {
-      const n0 = hot.length;
       const anim = menu === 'frames' || menu === 'mode';
-      (studio ? [['build', 'Build'], ['more', 'Menu']] : TABS).forEach(([t, s], i) => btn(s, 14 + i * 127, 8, 119, 52, () => pickTab(t), nowTab === t));
-      btn('Undo', 536, 8, 112, 52, () => anim ? h3undo() : step(U, Rd)); btn('Redo', 656, 8, 112, 52, () => anim ? h3redo() : step(Rd, U));
-      btn('Delete', 776, 8, 140, 52, () => { if (anim) $('#tldel').click(); else { tool = 'delete'; mode = 'pen'; hub = null; } }, !anim && tool === 'delete');
-      btn('✕', 930, 8, 76, 52, () => hub = null);
-      barHot = hot.splice(n0);
+      g.fillStyle = T[2]; g.fillRect(24, 376, 152, 3);
+      btn('Undo', 16, 400, 168, 72, () => anim ? h3undo() : step(U, Rd)); btn('Redo', 16, 484, 168, 72, () => anim ? h3redo() : step(Rd, U));
+      btn('Delete', 16, 568, 168, 72, () => { if (anim) $('#tldel').click(); else if (tool === 'select' && picked.size) deletePicks(); else { tool = 'delete'; mode = 'pen'; hub = null; } }, !anim && tool === 'delete');
+      btn('Close', 16, 746, 168, 72, () => hub = null);
     }
-    g.save(); g.translate(0, isHub ? 70 : 35);
-    if (['main', 'avatar', 'code', 'people', 'settings', 'rigmap'].includes(menu)) drawScreen(g, btn, text);
+    barHot = hot.splice(0); zone = '';
+    g.save(); g.translate(200, 17);
+    if (['main', 'avatar', 'code', 'people', 'settings', 'rigmap', 'files', 'modes'].includes(menu)) drawScreen(g, btn, text);
     else if (menu === 'profile') { if (viewing) drawViewing(g, btn, text); }
     else if (menu === 'avatars') drawWardrobe(btn, text);
     else if (menu === 'saves') drawSaves(btn, text);
@@ -1815,54 +2086,54 @@ addEventListener('load', () => {
       MATS.forEach((m, i) => btn(m[0].toUpperCase() + m.slice(1), 62 + (i % 3) * 305, 130 + Math.floor(i / 3) * 150, 290, 130, () => { matKind = m; matOpen = false; }, matKind === m));
       text('Pick Paint to put a material on something you already built', 512, 640, 28); btn('Back', 312, 670, 400, 80, () => matOpen = false);
     }
+    else if (menu === 'maker' && page === 1 && !studio && !project) {
+      head('What are you making?');
+      [['rig', 'Rig', 'At least 2 shapes and 2 joints'], ['model', 'Model', 'At least 1 shape, no joints'], ['map', 'Map', 'A big model: shapes start 6 times larger']].forEach(([t, n, d], i) => { btn(n, 20, 100 + i * 220, 984, 150, () => choose(t)); text(d, 512, 278 + i * 220, 26); });
+    }
     else if (menu === 'maker') {
-      tabs();
-      const list = page === 1 ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['joint','Add joint'],['blob','Blob']]
-        : [['cam','Camera'],['spot','Spotlight'],['bulb','Lamp'],['grab','Grab'],['paint','Paint'],['clone','Clone']];
-      const cols = page === 1 ? 6 : 4, cell = (i, s, act, on) => btn(s, 20 + (i % cols) * (996 / cols), 85 + Math.floor(i / cols) * 85, 996 / cols - 12, 75, act, on);
-      if (studio) list.splice(list.findIndex(x => x[0] === 'joint'), 1, ['ring', 'Ring']);
-      list.forEach(([t, s], i) => cell(i, s, () => { tool = t; mode = 'pen'; note2 = ''; hub = null; }, mode === 'pen' && tool === t));
-      if (page === 1) btn(studio ? 'Save avatar' : 'Finish rig', 680, 540, 324, 80, studio ? () => go('avatar') : () => { finishRig(); U = []; Rd = []; }, true); else cell(7, dim ? 'Room light up' : 'Dim room', toggleDim, dim);
-      // colour wheel and brightness bar
-      g.drawImage(wheel(), 20, 345);
+      const build = page === 1;
+      if (build && !studio) btn('Change type', 744, 14, 260, 46, () => { project = null; });
+      const top = build ? [['box','Box'],['ball','Ball'],['cyl','Cylinder'],['cone','Cone'],['draw','Draw'],['blob','Blob']] : [['cam','Camera'],['spot','Spotlight'],['bulb','Lamp']];
+      const edit = build ? [['select','Select'],['grab','Grab'],['resize','Resize'],['stretch','Stretch'],['clone','Clone'],['paint','Paint'],['pick','Pick color'],...(studio ? [] : [['edit','Edit model']]),!studio && project === 'rig' ? ['joint','Add joint'] : ['ring','Ring']] : [['select','Select'],['grab','Grab'],['paint','Paint'],['clone','Clone']];
+      const tiles = (list, y) => list.forEach(([t, s], i) => btn(s, 20 + i * (996 / list.length), y, 996 / list.length - 12, 115, () => { tool = t; mode = 'pen'; note2 = ''; hub = null; }, mode === 'pen' && tool === t));
+      head(build ? 'Build' : 'Scene'); head(build ? 'Shapes' : 'Add', 96, 26); tiles(top, 116); head('Edit', 260, 26); tiles(edit, 282); if (build && (sizing() || tool === 'grab')) btn(snapOn ? 'Snap: on' : 'Snap: off', 744, 236, 260, 40, () => snapOn = !snapOn, snapOn);
+      if (tool === 'select' && picked.size) { btn('Copy', 440, 236, 180, 40, copyPicks); btn('Recolor', 632, 236, 180, 40, recolorPicks); btn('Deselect', 824, 236, 180, 40, clearPicks); }
+      g.drawImage(wheel(), 22, 450);
       const c = hsv[target];
-      hot.push({x: 20, y: 345, w: 300, h: 300, act: (x, y) => { const dx = x - 170, dy = y - 495, r = Math.hypot(dx, dy) / 150; if (r <= 1.05) { c[0] = (Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1; c[1] = Math.min(1, r); if (c[2] < .15) c[2] = 1; paintWith(); } }});
-      const a = c[0] * 2 * Math.PI; g.strokeStyle = '#000'; g.lineWidth = 5; g.beginPath(); g.arc(170 + Math.cos(a) * c[1] * 150, 495 + Math.sin(a) * c[1] * 150, 12, 0, 7); g.stroke();
-      const grad = g.createLinearGradient(345, 0, 1004, 0); grad.addColorStop(0, '#000'); grad.addColorStop(1, hex(c[0], c[1], 1));
-      g.fillStyle = grad; g.fillRect(345, 355, 659, 60); g.fillStyle = '#fff'; g.fillRect(345 + c[2] * 651, 347, 8, 76);
-      hot.push({x: 345, y: 347, w: 659, h: 76, act: x => { c[2] = Math.min(1, Math.max(0, (x - 345) / 651)); paintWith(); }});
-      btn('Wheel: pen', 345, 440, 324, 80, () => target = 'pen', target === 'pen'); btn('Wheel: sky', 680, 440, 324, 80, () => target = 'sky', target === 'sky');
-      g.fillStyle = color; g.fillRect(345, 560, 40, 40); btn('Material: ' + matKind, 395, 547, 260, 66, () => matOpen = true);
-      text(note2 || (page === 1 ? 'Add joints inside shapes, then Finish rig' : 'Use Paint to recolour a light or camera'), 835, 655, 19);
-      if (page === 2) btn('Import rigs (leaves VR)', 20, 690, 984, 68, () => { $('#a3msg').textContent = 'Press Load a model to import your rig, then Start VR.'; A.r.xr.getSession().end(); });
-    } else if (menu === 'mode') {
-      text('Point and pull the trigger to choose', 512, 60);
-      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free Move'], ['pose', 'Pose']].forEach(([m, s], i) =>
-        btn(s, 62 + (i % 2) * 460, 110 + Math.floor(i / 2) * 190, 440, 170, () => { mode = m; hub = null; }, mode === m));
-      text('Pose: hold trigger on a joint and move. No stretching.', 512, 700);
+      hot.push({x: 22, y: 450, w: 300, h: 300, act: (x, y) => { const dx = x - 172, dy = y - 600, r = Math.hypot(dx, dy) / 150; if (r <= 1.05) { c[0] = (Math.atan2(dy, dx) / (2 * Math.PI) + 1) % 1; c[1] = Math.min(1, r); if (c[2] < .15) c[2] = 1; paintWith(); } }});
+      const a = c[0] * 2 * Math.PI; g.strokeStyle = '#000'; g.lineWidth = 5; g.beginPath(); g.arc(172 + Math.cos(a) * c[1] * 150, 600 + Math.sin(a) * c[1] * 150, 12, 0, 7); g.stroke();
+      const grad = g.createLinearGradient(350, 0, 1004, 0); grad.addColorStop(0, '#000'); grad.addColorStop(1, hex(c[0], c[1], 1));
+      g.fillStyle = grad; g.fillRect(350, 458, 654, 54); g.fillStyle = '#fff'; g.fillRect(350 + c[2] * 646, 450, 8, 70);
+      hot.push({x: 350, y: 450, w: 654, h: 70, act: x => { c[2] = Math.min(1, Math.max(0, (x - 350) / 646)); paintWith(); }});
+      btn('Pen color', 350, 540, 320, 66, () => target = 'pen', target === 'pen'); btn('Sky color', 684, 540, 320, 66, () => target = 'sky', target === 'sky');
+      g.fillStyle = color; g.fillRect(350, 622, 66, 66); btn('Material: ' + matKind, 430, 622, 574, 66, () => matOpen = true);
+      if (build) btn(studio ? 'Save avatar' : 'Finish ' + project, 350, 704, 654, 66, studio ? () => go('avatar') : finishProject, true);
+      else btn(dim ? 'Room light up' : 'Dim room', 350, 704, 654, 66, toggleDim, dim);
+      if (note2) text(note2, 512, 793, 20);
     } else if (menu === 'more') {
-      if (!studio) [['Scene', () => pickTab('scene')], ['Room', () => pickTab('room')], ['Avatars', () => pickTab('avatars')]].forEach(([s, act], i) => btn(s, 20 + i * 332, 40, 320, 110, act));
-      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 170, 486, 110, toggleMirror, !!mirror); btn('Reset size and place', 518, 170, 486, 110, goHome);
-      btn(sureBones && sureBones === aAct ? 'Sure? Remove' : 'Remove bones', 20, 300, 486, 90, () => {
+      head('Menu');
+      if (!studio) [['Scene', () => pickTab('scene')], ['Room', () => pickTab('room')], ['Avatars', () => pickTab('avatars')]].forEach(([s, act], i) => btn(s, 20 + i * 332, 84, 320, 140, act));
+      btn(mirror ? 'Hide mirror' : 'Personal mirror', 20, 236, 486, 100, toggleMirror, !!mirror); btn('Reset size and place', 518, 236, 486, 100, goHome);
+      btn(sureBones && sureBones === aAct ? 'Sure? Remove' : 'Remove bones', 20, 348, 486, 90, () => {
         if (!aAct) return;
         if (sureBones !== aAct) { sureBones = aAct; return; }
         release(); if (playing) tlplay(); unrig(aAct); sureBones = null; U = []; Rd = [];
       }, !!sureBones && sureBones === aAct);
-      btn('Exit VR to load', 20, 410, 984, 90, () => A.r.xr.getSession().end()); btn('Main menu', 20, 620, 984, 110, () => { leave(); go('main'); }, true);
+      btn('Exit VR to load', 20, 450, 984, 90, () => A.r.xr.getSession().end()); if (!studio) btn('Photos', 20, 552, 486, 90, () => go('files')); if (!studio) btn('Gamemodes', 518, 552, 486, 90, () => go('modes')); btn('Main menu', 20, 670, 984, 100, () => { leave(); go('main'); }, true);
       const rigName = aAct ? aAct.name.slice(0, 14) : '';
-      btn(!aAct ? 'No rig to delete' : sureRig === aAct ? 'Sure? Delete' : 'Delete ' + rigName, 518, 300, 486, 90, () => {
+      btn(!aAct ? 'No rig to delete' : sureRig === aAct ? 'Sure? Delete' : 'Delete ' + rigName, 518, 348, 486, 90, () => {
         if (!aAct) return;
         if (sureRig !== aAct) { sureRig = aAct; return; }
         release(); a3remove(aAct); sureRig = null;
       }, !!aAct && sureRig === aAct);
     } else {
-      text(F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : 'No model loaded', 512, 40, 36);
+      head('Animate'); text(F.length ? 'Frame ' + (cur + 1) + ' of ' + F.length : 'No model loaded', 860, 36, 28);
       const first = Math.max(0, Math.min(cur - 3, F.length - 8));
-      F.slice(first, first + 8).forEach((f, i) => btn(String(first + i + 1), 20 + i * 124, 80, 114, 90, () => goFrame(first + i), first + i === cur));
-      const row = (list, y) => list.forEach(([s, act], i) => btn(s, 20 + i * 249, y, 237, 90, act));
-      row([['Previous', () => goFrame(cur - 1)], ['Next', () => goFrame(cur + 1)], ['+ Frame', () => $('#tladd').click()], [playing ? 'Stop' : 'Play', () => { t0 = performance.now(); tlplay(); }]], 200);
-      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free'], ['pose', 'Pose']].forEach(([m, s], i) => btn(s, 20 + i * 199, 340, 187, 110, () => { mode = m; hub = null; }, mode === m));
-      btn('Reset pose', 262, 500, 500, 90, () => $('#a3ra').click());
+      F.slice(first, first + 8).forEach((f, i) => btn(String(first + i + 1), 20 + i * 124, 84, 114, 120, () => goFrame(first + i), first + i === cur));
+      btn('Previous', 20, 224, 237, 90, () => goFrame(cur - 1)); btn('Next', 269, 224, 237, 90, () => goFrame(cur + 1)); btn('+ Frame', 518, 224, 237, 90, () => $('#tladd').click()); btn(playing ? 'Stop' : 'Play', 767, 224, 237, 90, () => { t0 = performance.now(); tlplay(); }, true);
+      head('Pose tool', 362, 26);
+      [['rotate', 'Rotate'], ['translate', 'Move'], ['scale', 'Scale'], ['free', 'Free'], ['pose', 'Pose']].forEach(([m, s], i) => btn(s, 20 + i * 199, 386, 187, 140, () => { mode = m; hub = null; }, mode === m));
+      btn('Reset pose', 20, 560, 984, 80, () => $('#a3ra').click());
     }
     g.restore(); tex.needsUpdate = true;
   }
@@ -1877,8 +2148,7 @@ addEventListener('load', () => {
   function drawSaves(btn, text) {
     if (renaming) {
       text('Rename save', 512, 50, 40); text(newName + '_', 512, 140, 46);
-      ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL-', "ZXCVBNM.!'"].forEach((row, y) => [...row].forEach((k, x) => btn(k, 14 + x * 100, 210 + y * 95, 92, 85, () => { if (newName.length < 24) newName += k; })));
-      btn('Space', 14, 600, 392, 80, () => { if (newName.length < 24) newName += ' '; }); btn('Backspace', 416, 600, 292, 80, () => newName = newName.slice(0, -1)); btn('Clear', 718, 600, 292, 80, () => newName = '');
+      kb(btn, 210, 95, () => newName, v => newName = v, 24);
       btn('Cancel', 14, 690, 492, 70, () => renaming = null);
       btn('Save name', 518, 690, 492, 70, () => { const id = renaming.id, name = newName.trim(); if (!name || busy) return; renaming = null; job(async () => { await cloud.rename(id, name); return 'Renamed'; }); }, true);
       return;
@@ -2092,11 +2362,11 @@ addEventListener('load', () => {
         const {x, y, z} = zoneAt(p);
         if (z) { z.act(x, y); if (A.r.xr.isPresenting) draw(); }
       }
-      if (menu && p) { const q = zoneAt(p); if (q.z) over = q.z.x + ',' + q.z.y; }
+      if (menu && p) { const q = zoneAt(p); if (q.z) over = q.z.k || null; }
       const near = (mode === 'free' || mode === 'pose') && touching(wp(i.h.grip));
       i.h.dot.visible = !!near || !!i.h.plain; i.h.dot.material.color.set(near ? 0x55ff88 : 0xf2c49b);
     });
-    outline();
+    outline(); hoverShow(c && !menu && !screen && !photo && mode === 'pen' ? c.h : null);
     if (c && !menu && !screen && !photo) {
       const t = hit(active, 'trigger'), gr = hit(active, 'grip') && claimed[active];
       if (mode === 'pen') {
@@ -2176,7 +2446,7 @@ addEventListener('load', () => {
 
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     const swCode = `
-      const CACHE = 'meowdit-v3';
+      const CACHE = 'meowdit-v10';
       self.addEventListener('install', e => {
         e.waitUntil(
           caches.open(CACHE).then(c => c.addAll(['./', './index.html', './apple-touch-icon.png', './icon-512.png'])).catch(() => {})
